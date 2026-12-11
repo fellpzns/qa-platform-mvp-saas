@@ -391,7 +391,10 @@ describe('project catalog', () => {
     const constraints = await admin.$queryRaw<Array<{ name: string; def: string }>>`
       SELECT conname AS name, pg_get_constraintdef(oid) AS def
       FROM pg_constraint
-      WHERE conname IN ('test_runs_tenant_environment_fkey', 'test_runs_tenant_sprint_fkey')
+      WHERE conname IN (
+        'test_runs_tenant_project_environment_fkey',
+        'test_runs_tenant_project_sprint_fkey'
+      )
     `;
     const joined = constraints.map((row) => row.def.toLowerCase()).join('\n');
     expect(joined).toContain('on delete set null (environment_id)');
@@ -571,6 +574,18 @@ describe('project catalog', () => {
       .send({ name: 'Não muda' });
     expect(archivedWrite.status).toBe(409);
     expect(archivedMeta.status).toBe(409);
+    const leadUnarchive = await request(server)
+      .post(`/projects/${projectId}/unarchive`)
+      .set('Cookie', lead.cookie)
+      .set('X-CSRF-Token', lead.csrf);
+    const stranger = await login(data.stranger.email);
+    const hiddenUnarchive = await request(server)
+      .post(`/projects/${projectId}/unarchive`)
+      .set('Cookie', stranger.cookie)
+      .set('X-CSRF-Token', stranger.csrf);
+    expect(leadUnarchive.status).toBe(403);
+    expect(hiddenUnarchive.status).toBe(404);
+
     const restored = await request(server)
       .post(`/projects/${projectId}/unarchive`)
       .set('Cookie', owner.cookie)

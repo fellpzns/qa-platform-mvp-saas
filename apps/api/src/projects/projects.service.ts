@@ -8,7 +8,7 @@ import { Prisma, TenantRole } from '@prisma/client';
 import { createProjectSchema, type CreateProjectInput } from '@qa/shared';
 import { AuditService } from '../audit/audit.service';
 import { isOrgWideRole } from '../common/roles';
-import { lockWritableProject } from './project-lock';
+import { lockProject, lockWritableProject } from './project-lock';
 import { PrismaService } from '../prisma/prisma.service';
 
 const ACTIVE_RUNS = ['OPEN', 'IN_PROGRESS'] as const;
@@ -173,10 +173,11 @@ export class ProjectsService {
   }
 
   async archive(tenantId: string, userId: string, projectId: string, tenantRole: TenantRole) {
-    if (!isOrgWideRole(tenantRole)) {
-      throw new ForbiddenException('Permissão insuficiente');
-    }
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      await lockProject(tx, tenantId, projectId);
+      if (!isOrgWideRole(tenantRole)) {
+        throw new ForbiddenException('Permissão insuficiente');
+      }
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
       if (project.archivedAt) return project;
@@ -197,10 +198,11 @@ export class ProjectsService {
   }
 
   async unarchive(tenantId: string, userId: string, projectId: string, tenantRole: TenantRole) {
-    if (!isOrgWideRole(tenantRole)) {
-      throw new ForbiddenException('Permissão insuficiente');
-    }
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      await lockProject(tx, tenantId, projectId);
+      if (!isOrgWideRole(tenantRole)) {
+        throw new ForbiddenException('Permissão insuficiente');
+      }
       const locked = await tx.project.findUnique({ where: { id: projectId } });
       if (!locked) throw new NotFoundException('Projeto não encontrado');
       if (!locked.archivedAt) return locked;

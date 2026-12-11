@@ -1,26 +1,8 @@
--- Column-specific ON DELETE SET NULL keeps tenant_id NOT NULL when an
--- environment or sprint is removed. A partial unique index allows one default
--- environment per project. Composite keys, fail-closed RLS, and role grants
--- from earlier migrations stay in place.
-
-ALTER TABLE "test_runs" DROP CONSTRAINT "test_runs_tenant_environment_fkey";
-ALTER TABLE "test_runs"
-  ADD CONSTRAINT "test_runs_tenant_environment_fkey"
-  FOREIGN KEY ("tenant_id", "environment_id")
-  REFERENCES "environments" ("tenant_id", "id")
-  ON DELETE SET NULL ("environment_id")
-  ON UPDATE CASCADE;
-
-ALTER TABLE "test_runs" DROP CONSTRAINT "test_runs_tenant_sprint_fkey";
-ALTER TABLE "test_runs"
-  ADD CONSTRAINT "test_runs_tenant_sprint_fkey"
-  FOREIGN KEY ("tenant_id", "sprint_id")
-  REFERENCES "sprints" ("tenant_id", "id")
-  ON DELETE SET NULL ("sprint_id")
-  ON UPDATE CASCADE;
+-- One default environment per project. Composite foreign keys, including
+-- test_runs_tenant_project_environment_fkey and test_runs_tenant_project_sprint_fkey
+-- with column-specific ON DELETE SET NULL, fail-closed RLS, and role grants
+-- stay as applied by earlier migrations.
 
 CREATE UNIQUE INDEX "environments_one_default_per_project_idx"
   ON "environments" ("tenant_id", "project_id")
   WHERE "is_default" = true;
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "test_runs", "environments" TO db_app;
