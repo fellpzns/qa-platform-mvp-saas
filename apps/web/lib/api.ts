@@ -32,14 +32,28 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: 'include',
   });
   const text = await response.text();
-  const data = text ? (JSON.parse(text) as T & { csrfToken?: string; message?: string; retryAfter?: number }) : ({} as T);
-  if (data && typeof data === 'object' && 'csrfToken' in data && typeof data.csrfToken === 'string') {
+  const data = text
+    ? (JSON.parse(text) as T & { csrfToken?: string; message?: string; retryAfter?: number })
+    : ({} as T);
+  if (
+    data &&
+    typeof data === 'object' &&
+    'csrfToken' in data &&
+    typeof data.csrfToken === 'string'
+  ) {
     csrfToken = data.csrfToken;
   }
   if (!response.ok) {
     const retryHeader = response.headers.get('retry-after');
-    const retryAfter = retryHeader ? Number(retryHeader) : (data as { retryAfter?: number }).retryAfter ?? null;
-    const message = (data as { message?: string }).message ?? 'Não foi possível concluir a operação';
+    const retryAfter = retryHeader
+      ? Number(retryHeader)
+      : ((data as { retryAfter?: number }).retryAfter ?? null);
+    const rawMessage = (data as { message?: unknown }).message;
+    const message = Array.isArray(rawMessage)
+      ? rawMessage.map(String).join('; ')
+      : typeof rawMessage === 'string' && rawMessage
+        ? rawMessage
+        : 'Não foi possível concluir a operação';
     throw new ApiError(message, response.status, retryAfter);
   }
   return data;

@@ -14,3 +14,27 @@ describe('init migration', () => {
     expect(migration).toContain('reject_immutable_mutation');
   });
 });
+
+describe('project catalog migration', () => {
+  const sql = readFileSync(
+    join(
+      __dirname,
+      '..',
+      'prisma',
+      'migrations',
+      '20261211203000_project_archive_sprint_external_id',
+      'migration.sql',
+    ),
+    'utf8',
+  );
+
+  it('adds archive and external id without dropping fail-closed policies', () => {
+    expect(sql).toContain('ADD COLUMN "archived_at"');
+    expect(sql).toContain('ADD COLUMN "external_id"');
+    expect(sql).toContain('DROP NOT NULL');
+    expect(sql).toContain('GRANT SELECT, INSERT, UPDATE, DELETE');
+    expect(sql).toContain('TO db_app');
+    expect(sql).not.toContain('DISABLE ROW LEVEL SECURITY');
+    expect(sql).not.toContain('DROP CONSTRAINT "suites_tenant_parent_fkey"');
+  });
+});
