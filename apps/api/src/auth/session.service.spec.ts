@@ -15,6 +15,7 @@ describe('SessionService', () => {
         updates.push(args);
         return { count: 1 };
       }),
+      findUnique: jest.fn(),
     },
   } as unknown as PrismaService;
 
@@ -28,6 +29,23 @@ describe('SessionService', () => {
     expect(stored).toBe(createHash('sha256').update(issued.token).digest('hex'));
     expect(issued.csrfToken).toBe(created[0]?.data.csrfToken);
     expect(issued.token.length).toBeGreaterThan(32);
+  });
+
+  it('rejects a session when the user is inactive', async () => {
+    const active = {
+      id: 'session-1',
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { id: 'user-1', isActive: true },
+    };
+    (prisma.session.findUnique as jest.Mock).mockResolvedValueOnce(active);
+    await expect(service.findValid('raw-token')).resolves.toBe(active);
+
+    (prisma.session.findUnique as jest.Mock).mockResolvedValueOnce({
+      ...active,
+      user: { id: 'user-1', isActive: false },
+    });
+    await expect(service.findValid('raw-token')).resolves.toBeNull();
   });
 
   it('revokes a session by id without keeping the raw token', async () => {

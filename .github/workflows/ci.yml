@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: qa_platform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d qa_platform"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: qa_platform
+      PGHOST: localhost
+      PGPORT: 5432
+      PGPASSWORD: postgres
+      DB_MIGRATOR_PASSWORD: migrator_password
+      DB_APP_PASSWORD: app_password
+      DATABASE_URL: postgresql://db_app:app_password@localhost:5432/qa_platform
+      DATABASE_MIGRATOR_URL: postgresql://db_migrator:migrator_password@localhost:5432/qa_platform
+      DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/qa_platform
+      DATABASE_URL_ADMIN: postgresql://postgres:postgres@localhost:5432/qa_platform
+      WEB_ORIGIN: http://127.0.0.1:3000
+      COOKIE_SECURE: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Bootstrap database roles
+        run: sh docker/postgres/init/01-roles.sh
+
+      - name: Migrate as db_migrator
+        run: pnpm db:migrate
+
+      - name: Integration, RLS, and RBAC tests as db_app
+        run: pnpm test:integration
+
+      - name: Build
+        run: pnpm build
+
+      - name: Reset data for end-to-end tests
+        run: |
+          psql -v ON_ERROR_STOP=1 --host=localhost --username=postgres --dbname=qa_platform \
+            -c "TRUNCATE TABLE users, tenants RESTART IDENTITY CASCADE;"
+
+      - name: Seed
+        run: pnpm db:seed
+
+      - name: Install Playwright browser
+        run: pnpm --filter @qa/web exec playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: pnpm test:e2e

@@ -142,6 +142,7 @@ model User {
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   memberships        TenantMembership[]
+  sentInvitations    TenantInvitation[]
   projectMemberships ProjectMembership[]
   apiTokens          ApiToken[]
   authoredVersions   TestCaseVersion[]
@@ -165,6 +166,7 @@ model Tenant {
   updatedAt             DateTime @updatedAt @map("updated_at")
 
   memberships        TenantMembership[]
+  invitations        TenantInvitation[]
   ssoConnections     SsoConnection[]
   apiTokens          ApiToken[]
   projects           Project[]
@@ -218,6 +220,29 @@ model TenantMembership {
   @@unique([tenantId, userId])
   @@index([userId])
   @@map("tenant_memberships")
+}
+
+// Invite tokens are stored only as SHA-256. Lookup by hash uses a narrow RLS
+// policy; every other read and write stays on the fail-closed tenant policy.
+model TenantInvitation {
+  id                 String     @id @default(uuid()) @db.Uuid
+  tenantId           String     @map("tenant_id") @db.Uuid
+  email              String
+  name               String?
+  role               TenantRole
+  tokenHash          String     @unique @map("token_hash")
+  projectAssignments Json?      @map("project_assignments")
+  expiresAt          DateTime   @map("expires_at")
+  acceptedAt         DateTime?  @map("accepted_at")
+  revokedAt          DateTime?  @map("revoked_at")
+  invitedById        String     @map("invited_by_id") @db.Uuid
+  createdAt          DateTime   @default(now()) @map("created_at")
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invitedBy User   @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, email])
+  @@map("tenant_invitations")
 }
 
 model SsoConnection {
@@ -313,6 +338,7 @@ model Environment {
   project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, id])
+  @@unique([tenantId, projectId, id])
   @@unique([tenantId, projectId, slug])
   @@map("environments")
 }
@@ -331,6 +357,7 @@ model Sprint {
   project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, id])
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId])
   @@map("sprints")
 }
@@ -339,7 +366,8 @@ model Suite {
   id          String  @id @default(uuid()) @db.Uuid
   tenantId    String  @map("tenant_id") @db.Uuid
   projectId   String  @map("project_id") @db.Uuid
-  // Composite self-FK (tenant_id, parent_id) -> suites(tenant_id, id) is enforced in SQL.
+  // Composite self-FK (tenant_id, project_id, parent_id) -> suites(tenant_id, project_id, id)
+  // with ON DELETE SET NULL (parent_id) is enforced in SQL.
   parentId    String? @map("parent_id") @db.Uuid
   name        String
   description String? @db.Text
@@ -349,6 +377,7 @@ model Suite {
   project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, id])
+  @@unique([tenantId, projectId, id])
   @@index([tenantId, projectId])
   @@index([tenantId, parentId])
   @@map("suites")
@@ -358,7 +387,8 @@ model TestCase {
   id               String  @id @default(uuid()) @db.Uuid
   tenantId         String  @map("tenant_id") @db.Uuid
   projectId        String  @map("project_id") @db.Uuid
-  // Composite FK (tenant_id, suite_id) -> suites(tenant_id, id) is enforced in SQL.
+  // Composite FK (tenant_id, project_id, suite_id) -> suites(tenant_id, project_id, id)
+  // with ON DELETE SET NULL (suite_id) is enforced in SQL.
   suiteId          String? @map("suite_id") @db.Uuid
   code             String
   automationKey    String? @map("automation_key")
@@ -410,7 +440,8 @@ model TestRun {
   id            String         @id @default(uuid()) @db.Uuid
   tenantId      String         @map("tenant_id") @db.Uuid
   projectId     String         @map("project_id") @db.Uuid
-  // Composite FKs for sprint_id and environment_id are enforced in SQL.
+  // Composite FKs (tenant_id, project_id, sprint_id/environment_id) are enforced in SQL
+  // with column-specific ON DELETE SET NULL.
   sprintId      String?        @map("sprint_id") @db.Uuid
   environmentId String?        @map("environment_id") @db.Uuid
   title         String

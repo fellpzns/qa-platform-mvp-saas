@@ -43,8 +43,14 @@ test('owner convida um membro e concede e revoga o papel no projeto', async ({ p
   await page.getByTestId('invite-name').fill('Convidado E2E');
   await page.getByTestId('invite-email').fill(email);
   await page.getByTestId('invite-submit').click();
-  await expect(page.getByTestId('temporary-password')).toBeVisible();
+  const invitePath = await page.getByTestId('invite-link').getAttribute('href');
+  expect(invitePath).toContain('/invitations/');
   await page.getByRole('button', { name: 'Concluir' }).click();
+  await page.goto(invitePath!);
+  await page.getByTestId('accept-password').fill(PASSWORD);
+  await page.getByTestId('accept-submit').click();
+  await expect(page.getByTestId('accept-success')).toBeVisible();
+  await page.goto('/acme/members');
   await expect(page.getByTestId(`member-row-${email}`)).toBeVisible();
 
   await page.getByTestId(`member-row-${email}`).click();

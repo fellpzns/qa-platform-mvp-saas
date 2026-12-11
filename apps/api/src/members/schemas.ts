@@ -8,6 +8,15 @@ export const inviteMemberSchema = z.object({
     .transform((value) => value.toLowerCase()),
   name: z.string().trim().min(1).max(120).optional(),
   role: z.enum(['OWNER', 'ADMIN', 'MEMBER']).optional(),
+  projects: z
+    .array(
+      z.object({
+        projectId: z.string().uuid(),
+        role: z.enum(['QA_LEAD', 'QA', 'VIEWER']),
+      }),
+    )
+    .max(50)
+    .optional(),
 });
 
 export const updateMemberRoleSchema = z.object({

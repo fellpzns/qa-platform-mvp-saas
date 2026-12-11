@@ -22,6 +22,7 @@ import { TenantMembershipGuard } from './guards/tenant-membership.guard';
     TenantMembershipGuard,
     ProjectMembershipGuard,
     AuditService,
+    { provide: APP_GUARD, useClass: SessionAuthGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },
   ],
   exports: [

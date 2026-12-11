@@ -38,6 +38,7 @@ export const QUEUE_NAMES = {
 
 export const TENANT_SCOPED_TABLES = [
   'tenant_memberships',
+  'tenant_invitations',
   'sso_connections',
   'api_tokens',
   'projects',

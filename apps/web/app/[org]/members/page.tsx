@@ -16,7 +16,9 @@ export default function MembersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const allowed = me?.activeTenant?.role === 'OWNER' || me?.activeTenant?.role === 'ADMIN';
+  const actorRole = me?.activeTenant?.role;
+  const actorIsOwner = actorRole === 'OWNER';
+  const allowed = actorRole === 'OWNER' || actorRole === 'ADMIN';
 
   async function load() {
     const [memberData, projectData] = await Promise.all([
@@ -147,10 +149,14 @@ export default function MembersPage() {
                   <select
                     aria-label={`Papel de ${member.name}`}
                     value={member.role}
+                    disabled={member.role === 'OWNER' && !actorIsOwner}
                     onChange={(event) => void changeOrgRole(member, event.target.value as OrgRole)}
-                    className="h-8 rounded border border-line bg-canvas px-2"
+                    className="h-8 rounded border border-line bg-canvas px-2 disabled:opacity-60"
                   >
-                    {ORG_ROLES.map((role) => (
+                    {(member.role === 'OWNER' || actorIsOwner
+                      ? ORG_ROLES
+                      : ORG_ROLES.filter((role) => role !== 'OWNER')
+                    ).map((role) => (
                       <option key={role} value={role}>
                         {role === 'OWNER' ? 'Owner' : role === 'ADMIN' ? 'Admin' : 'Member'}
                       </option>
@@ -196,6 +202,7 @@ export default function MembersPage() {
           onClose={() => setSelectedId(null)}
           onRole={(projectId, value) => void changeProjectRole(selected, projectId, value)}
           onRemove={() => void remove(selected)}
+          canRemove={selected.role !== 'OWNER' || actorIsOwner}
         />
       ) : null}
     </section>
@@ -205,7 +212,7 @@ export default function MembersPage() {
 function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => Promise<void> }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState<string | null>(null);
+  const [invitePath, setInvitePath] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -214,12 +221,11 @@ function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     setPending(true);
     setError(null);
     try {
-      const result = await api<{ temporaryPassword: string | null }>('/members/invite', {
+      const result = await api<{ inviteToken: string }>('/members/invite', {
         method: 'POST',
         body: JSON.stringify({ email, name }),
       });
-      if (result.temporaryPassword) setPassword(result.temporaryPassword);
-      else await onCreated();
+      setInvitePath(`/invitations/${result.inviteToken}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Não foi possível convidar');
     } finally {
@@ -229,16 +235,22 @@ function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-ink/40 px-4" data-testid="invite-modal">
-      <form onSubmit={submit} className="w-[400px] max-w-full rounded-lg border border-line bg-panel p-5">
+      <form onSubmit={submit} className="w-[400px] max-w-full rounded-lg border border-line bg-panel p-5 text-ink">
         <h2 className="text-lg font-semibold">Convidar membro</h2>
-        <p className="mt-1 text-sm text-muted">O convite entra como Member, sem projetos.</p>
+        <p className="mt-1 text-sm text-muted">
+          O convite entra como Member, sem projetos. A pessoa define a própria senha ou vincula a conta existente.
+        </p>
         {error ? <p className="mt-3 text-sm text-fail">{error}</p> : null}
-        {password ? (
+        {invitePath ? (
           <div className="mt-4">
-            <p className="text-sm">Senha temporária, mostrada uma única vez:</p>
-            <p data-testid="temporary-password" className="mt-2 font-mono text-sm">
-              {password}
-            </p>
+            <p className="text-sm">Envie este link. Ele vale uma vez e não contém senha:</p>
+            <a
+              data-testid="invite-link"
+              href={invitePath}
+              className="mt-2 block break-all font-mono text-sm text-brand"
+            >
+              {invitePath}
+            </a>
             <button
               type="button"
               onClick={() => void onCreated()}
@@ -298,12 +310,14 @@ function MemberDrawer({
   onClose,
   onRole,
   onRemove,
+  canRemove,
 }: {
   member: MemberItem;
   projects: ProjectItem[];
   onClose: () => void;
   onRole: (projectId: string, value: string) => void;
   onRemove: () => void;
+  canRemove: boolean;
 }) {
   const [confirm, setConfirm] = useState(false);
 
@@ -338,8 +352,9 @@ function MemberDrawer({
                 data-testid={`project-role-${project.code}`}
                 aria-label={`Acesso de ${member.name} em ${project.code}`}
                 value={current}
+                disabled={!canRemove}
                 onChange={(event) => onRole(project.id, event.target.value)}
-                className="h-8 rounded border border-line bg-canvas px-2 text-sm"
+                className="h-8 rounded border border-line bg-canvas px-2 text-sm disabled:opacity-60"
               >
                 <option value="">Sem acesso</option>
                 <option value={'VIEWER' satisfies ProjectRole}>Viewer</option>
@@ -351,7 +366,7 @@ function MemberDrawer({
         })}
       </ul>
       <div className="mt-8 border-t border-line pt-4">
-        {confirm ? (
+        {canRemove && confirm ? (
           <button
             type="button"
             data-testid="confirm-remove"
@@ -360,7 +375,7 @@ function MemberDrawer({
           >
             Confirmar remoção
           </button>
-        ) : (
+        ) : canRemove ? (
           <button
             type="button"
             data-testid="remove-member"
@@ -369,6 +384,8 @@ function MemberDrawer({
           >
             Remover da organização
           </button>
+        ) : (
+          <p className="text-sm text-muted">Somente um owner pode alterar outro owner.</p>
         )}
       </div>
     </aside>

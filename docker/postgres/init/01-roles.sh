@@ -7,7 +7,16 @@ set -eu
 MIG_PW="${DB_MIGRATOR_PASSWORD:-migrator_password}"
 APP_PW="${DB_APP_PASSWORD:-app_password}"
 
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+if [ -n "${POSTGRES_PASSWORD:-}" ] && [ -z "${PGPASSWORD:-}" ]; then
+  export PGPASSWORD="$POSTGRES_PASSWORD"
+fi
+
+PSQL_ARGS="--username=$POSTGRES_USER --dbname=$POSTGRES_DB"
+if [ -n "${PGHOST:-}" ]; then
+  PSQL_ARGS="--host=$PGHOST --port=${PGPORT:-5432} $PSQL_ARGS"
+fi
+
+psql -v ON_ERROR_STOP=1 $PSQL_ARGS <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'db_migrator') THEN

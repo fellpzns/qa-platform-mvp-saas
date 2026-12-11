@@ -44,7 +44,8 @@ describe('shared schemas', () => {
   });
 
   it('lists every tenant-scoped table that must carry fail-closed RLS', () => {
-    expect(TENANT_SCOPED_TABLES).toHaveLength(18);
+    expect(TENANT_SCOPED_TABLES).toHaveLength(19);
+    expect(TENANT_SCOPED_TABLES).toContain('tenant_invitations');
     expect(TENANT_SCOPED_TABLES).toContain('audit_logs');
     expect(TENANT_SCOPED_TABLES).toContain('test_case_versions');
     expect(TENANT_SCOPED_TABLES).not.toContain('users');
