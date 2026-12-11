@@ -49,7 +49,7 @@ export class SuitesController {
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(createSuiteSchema)) body: CreateSuiteInput,
   ) {
-    return this.suites.create(req.activeTenantId!, projectId, body);
+    return this.suites.create(req.activeTenantId!, req.user!.id, projectId, body);
   }
 
   @Patch(':suiteId')
@@ -62,7 +62,7 @@ export class SuitesController {
     @Param('suiteId') suiteId: string,
     @Body(new ZodValidationPipe(updateSuiteSchema)) body: UpdateSuiteInput,
   ) {
-    return this.suites.update(req.activeTenantId!, projectId, suiteId, body);
+    return this.suites.update(req.activeTenantId!, req.user!.id, projectId, suiteId, body);
   }
 
   @Delete(':suiteId')
@@ -74,6 +74,6 @@ export class SuitesController {
     @Param('projectId') projectId: string,
     @Param('suiteId') suiteId: string,
   ) {
-    return this.suites.remove(req.activeTenantId!, projectId, suiteId);
+    return this.suites.remove(req.activeTenantId!, req.user!.id, projectId, suiteId);
   }
 }

@@ -54,7 +54,7 @@ export default function SettingsPage() {
   const [confirmCode, setConfirmCode] = useState('');
   const [archiving, setArchiving] = useState(false);
 
-  const canEdit = canEditProject(project?.role);
+  const canEdit = canEditProject(project?.role) && !project?.archivedAt;
   const canArchive = canArchiveProject(me?.activeTenant?.role);
 
   async function load(code = params.code) {
@@ -175,7 +175,22 @@ export default function SettingsPage() {
           </button>
         ))}
       </div>
-      {!canEdit ? (
+      {project.archivedAt ? (
+        <p className="mt-4 text-sm text-muted" role="status">
+          Este projeto está arquivado e não aceita alterações.
+          {canArchive ? (
+            <button
+              type="button"
+              className="ml-3 text-brand hover:underline"
+              onClick={() =>
+                void api(`/projects/${project.id}/unarchive`, { method: 'POST' }).then(() => load())
+              }
+            >
+              Restaurar projeto
+            </button>
+          ) : null}
+        </p>
+      ) : !canEdit ? (
         <p className="mt-4 text-sm text-muted">
           Você pode consultar estes dados. Alterações ficam com o QA Lead, o administrador ou o
           proprietário.
@@ -215,7 +230,7 @@ export default function SettingsPage() {
               Salvar
             </button>
           ) : null}
-          {canArchive ? (
+          {canArchive && !project.archivedAt ? (
             <div className="border-t border-line pt-4">
               <h2 className="text-sm font-semibold">Arquivar projeto</h2>
               <p className="mt-1 text-sm text-muted">

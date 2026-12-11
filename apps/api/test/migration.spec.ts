@@ -38,3 +38,25 @@ describe('project catalog migration', () => {
     expect(sql).not.toContain('DROP CONSTRAINT "suites_tenant_parent_fkey"');
   });
 });
+
+describe('catalog integrity migration', () => {
+  const sql = readFileSync(
+    join(
+      __dirname,
+      '..',
+      'prisma',
+      'migrations',
+      '20261211220000_catalog_integrity',
+      'migration.sql',
+    ),
+    'utf8',
+  );
+
+  it('nulls only the nullable side of run foreign keys and keeps one default environment', () => {
+    expect(sql).toContain('ON DELETE SET NULL ("environment_id")');
+    expect(sql).toContain('ON DELETE SET NULL ("sprint_id")');
+    expect(sql).toContain('environments_one_default_per_project_idx');
+    expect(sql).toContain('WHERE "is_default" = true');
+    expect(sql).not.toContain('DISABLE ROW LEVEL SECURITY');
+  });
+});

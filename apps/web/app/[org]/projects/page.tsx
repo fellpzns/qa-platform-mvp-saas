@@ -185,9 +185,21 @@ export default function ProjectsPage() {
                       >
                         Arquivar
                       </button>
-                    ) : (
-                      <span className="text-xs text-muted">—</span>
-                    )}
+                    ) : null}
+                    {canManage && project.archivedAt ? (
+                      <button
+                        type="button"
+                        className="text-xs text-brand hover:underline"
+                        onClick={() =>
+                          void api(`/projects/${project.id}/unarchive`, { method: 'POST' }).then(
+                            () => load(),
+                          )
+                        }
+                      >
+                        Restaurar
+                      </button>
+                    ) : null}
+                    {!canManage ? <span className="text-xs text-muted">—</span> : null}
                   </td>
                 </tr>
               ))}

@@ -8,6 +8,7 @@ import { Prisma, TenantRole } from '@prisma/client';
 import { createProjectSchema, type CreateProjectInput } from '@qa/shared';
 import { AuditService } from '../audit/audit.service';
 import { isOrgWideRole } from '../common/roles';
+import { lockWritableProject } from './project-lock';
 import { PrismaService } from '../prisma/prisma.service';
 
 const ACTIVE_RUNS = ['OPEN', 'IN_PROGRESS'] as const;
@@ -148,13 +149,24 @@ export class ProjectsService {
 
   async update(
     tenantId: string,
+    userId: string,
     projectId: string,
     data: { name?: string; description?: string | null },
   ) {
     try {
-      return await this.prisma.withTenantContext(tenantId, (tx) =>
-        tx.project.update({ where: { id: projectId }, data }),
-      );
+      return await this.prisma.withTenantContext(tenantId, async (tx) => {
+        await lockWritableProject(tx, tenantId, projectId);
+        const updated = await tx.project.update({ where: { id: projectId }, data });
+        await this.audit.write(tx, {
+          tenantId,
+          actorUserId: userId,
+          action: 'project.updated',
+          resourceType: 'project',
+          resourceId: updated.id,
+          payload: { code: updated.code, name: updated.name },
+        });
+        return updated;
+      });
     } catch (error) {
       asNotFound(error);
     }
@@ -181,6 +193,30 @@ export class ProjectsService {
         payload: { code: project.code },
       });
       return archived;
+    });
+  }
+
+  async unarchive(tenantId: string, userId: string, projectId: string, tenantRole: TenantRole) {
+    if (!isOrgWideRole(tenantRole)) {
+      throw new ForbiddenException('Permissão insuficiente');
+    }
+    return this.prisma.withTenantContext(tenantId, async (tx) => {
+      const locked = await tx.project.findUnique({ where: { id: projectId } });
+      if (!locked) throw new NotFoundException('Projeto não encontrado');
+      if (!locked.archivedAt) return locked;
+      const restored = await tx.project.update({
+        where: { id: projectId },
+        data: { archivedAt: null },
+      });
+      await this.audit.write(tx, {
+        tenantId,
+        actorUserId: userId,
+        action: 'project.unarchived',
+        resourceType: 'project',
+        resourceId: restored.id,
+        payload: { code: restored.code },
+      });
+      return restored;
     });
   }
 }

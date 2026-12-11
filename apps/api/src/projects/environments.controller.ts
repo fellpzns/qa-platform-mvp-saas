@@ -52,7 +52,7 @@ export class EnvironmentsController {
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(createEnvironmentSchema)) body: CreateEnvironmentInput,
   ) {
-    return this.environments.create(req.activeTenantId!, projectId, body);
+    return this.environments.create(req.activeTenantId!, req.user!.id, projectId, body);
   }
 
   @Patch(':environmentId')
@@ -65,7 +65,13 @@ export class EnvironmentsController {
     @Param('environmentId') environmentId: string,
     @Body(new ZodValidationPipe(updateEnvironmentSchema)) body: UpdateEnvironmentInput,
   ) {
-    return this.environments.update(req.activeTenantId!, projectId, environmentId, body);
+    return this.environments.update(
+      req.activeTenantId!,
+      req.user!.id,
+      projectId,
+      environmentId,
+      body,
+    );
   }
 
   @Delete(':environmentId')
@@ -77,6 +83,6 @@ export class EnvironmentsController {
     @Param('projectId') projectId: string,
     @Param('environmentId') environmentId: string,
   ) {
-    return this.environments.remove(req.activeTenantId!, projectId, environmentId);
+    return this.environments.remove(req.activeTenantId!, req.user!.id, projectId, environmentId);
   }
 }

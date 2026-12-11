@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { lockWritableProject, requireUuid } from './project-lock';
 import type { CreateSuiteInput, UpdateSuiteInput } from './schemas';
 import { applySuitePlacement, SuiteCycleError, SUITE_CYCLE_MESSAGE } from './suite-tree';
 
@@ -7,7 +9,10 @@ const PARENT_MESSAGE = 'A suíte pai não pertence a este projeto';
 
 @Injectable()
 export class SuitesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   list(tenantId: string, projectId: string) {
     return this.prisma.withTenantContext(tenantId, async (tx) => {
@@ -32,8 +37,10 @@ export class SuitesService {
     });
   }
 
-  create(tenantId: string, projectId: string, input: CreateSuiteInput) {
+  create(tenantId: string, userId: string, projectId: string, input: CreateSuiteInput) {
+    if (input.parentId) requireUuid(input.parentId, 'Suíte');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      await lockWritableProject(tx, tenantId, projectId);
       if (input.parentId) {
         const parent = await tx.suite.findFirst({ where: { id: input.parentId, projectId } });
         if (!parent) throw new BadRequestException(PARENT_MESSAGE);
@@ -52,6 +59,14 @@ export class SuitesService {
           position: last ? last.position + 1 : 0,
         },
       });
+      await this.audit.write(tx, {
+        tenantId,
+        actorUserId: userId,
+        action: 'suite.created',
+        resourceType: 'suite',
+        resourceId: created.id,
+        payload: { projectId, parentId: created.parentId, name: created.name },
+      });
       return {
         id: created.id,
         parentId: created.parentId,
@@ -63,8 +78,17 @@ export class SuitesService {
     });
   }
 
-  update(tenantId: string, projectId: string, suiteId: string, input: UpdateSuiteInput) {
+  update(
+    tenantId: string,
+    userId: string,
+    projectId: string,
+    suiteId: string,
+    input: UpdateSuiteInput,
+  ) {
+    requireUuid(suiteId, 'Suíte');
+    if (input.parentId) requireUuid(input.parentId, 'Suíte');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      await lockWritableProject(tx, tenantId, projectId);
       const suites = await tx.suite.findMany({ where: { projectId } });
       const current = suites.find((suite) => suite.id === suiteId);
       if (!current) throw new NotFoundException('Suíte não encontrada');
@@ -119,6 +143,33 @@ export class SuitesService {
         });
       }
 
+      const metadataChanged = input.name !== undefined || input.description !== undefined;
+      if (structural) {
+        await this.audit.write(tx, {
+          tenantId,
+          actorUserId: userId,
+          action: 'suite.moved',
+          resourceType: 'suite',
+          resourceId: suiteId,
+          payload: {
+            projectId,
+            parentId: input.parentId === undefined ? current.parentId : input.parentId,
+            position: input.position ?? null,
+            previousParentId: current.parentId,
+          },
+        });
+      }
+      if (metadataChanged) {
+        await this.audit.write(tx, {
+          tenantId,
+          actorUserId: userId,
+          action: 'suite.updated',
+          resourceType: 'suite',
+          resourceId: suiteId,
+          payload: { projectId, name: input.name ?? current.name },
+        });
+      }
+
       const updated = await tx.suite.findFirst({ where: { id: suiteId, projectId } });
       if (!updated) throw new NotFoundException('Suíte não encontrada');
       const testCaseCount = await tx.testCase.count({
@@ -135,8 +186,10 @@ export class SuitesService {
     });
   }
 
-  remove(tenantId: string, projectId: string, suiteId: string) {
+  remove(tenantId: string, userId: string, projectId: string, suiteId: string) {
+    requireUuid(suiteId, 'Suíte');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      await lockWritableProject(tx, tenantId, projectId);
       const suites = await tx.suite.findMany({
         where: { projectId },
         orderBy: { position: 'asc' },
@@ -161,6 +214,14 @@ export class SuitesService {
         });
       }
       await tx.suite.delete({ where: { id: suiteId } });
+      await this.audit.write(tx, {
+        tenantId,
+        actorUserId: userId,
+        action: 'suite.deleted',
+        resourceType: 'suite',
+        resourceId: suiteId,
+        payload: { projectId, name: current.name, parentId: current.parentId },
+      });
       return { ok: true };
     });
   }

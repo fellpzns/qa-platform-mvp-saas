@@ -103,6 +103,14 @@ test('cria projeto, ambiente, sprint e move suítes na árvore', async ({ page }
   await expect(page.getByRole('treeitem', { name: 'Fumaça' })).toHaveAttribute('aria-level', '1');
   await expect(page.getByRole('treeitem').first()).toContainText('Fumaça');
 
+  await page.reload();
+  await expect(page.getByRole('treeitem', { name: 'Fumaça' })).toHaveAttribute('aria-level', '1');
+  await expect(page.getByRole('treeitem').first()).toContainText('Fumaça');
+  await expect(page.getByRole('treeitem', { name: 'Pagamento' })).toHaveAttribute(
+    'aria-level',
+    '2',
+  );
+
   await page.getByTestId('suite-tree').focus();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('treeitem', { name: 'Regressão' })).toBeFocused();

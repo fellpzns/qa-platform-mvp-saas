@@ -78,6 +78,8 @@ describe('project catalog', () => {
     const owner = await user('owner@test.dev', 'Owner');
     const other = await user('other@test.dev', 'Other');
     const viewer = await user('viewer@test.dev', 'Viewer');
+    const qa = await user('qa@test.dev', 'QA');
+    const lead = await user('lead@test.dev', 'Lead');
     const stranger = await user('stranger@test.dev', 'Stranger');
     await admin.tenantMembership.create({
       data: { userId: owner.id, tenantId: acme.id, role: 'OWNER' },
@@ -89,9 +91,15 @@ describe('project catalog', () => {
       data: { userId: viewer.id, tenantId: acme.id, role: 'MEMBER' },
     });
     await admin.tenantMembership.create({
+      data: { userId: qa.id, tenantId: acme.id, role: 'MEMBER' },
+    });
+    await admin.tenantMembership.create({
+      data: { userId: lead.id, tenantId: acme.id, role: 'MEMBER' },
+    });
+    await admin.tenantMembership.create({
       data: { userId: stranger.id, tenantId: acme.id, role: 'MEMBER' },
     });
-    return { acme, globex, owner, other, viewer, stranger };
+    return { acme, globex, owner, other, viewer, qa, lead, stranger };
   }
 
   async function login(email: string) {
@@ -271,5 +279,329 @@ describe('project catalog', () => {
       .get(`/projects/${projectId}/environments`)
       .set('Cookie', stranger.cookie);
     expect(hiddenEnv.status).toBe(404);
+  });
+
+  it('serializes crossed suite moves so exactly one succeeds and the tree stays acyclic', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const created = await request(server)
+      .post('/projects')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ code: 'RACE', name: 'Corrida' });
+    const projectId = created.body.id as string;
+    const suiteA = await request(server)
+      .post(`/projects/${projectId}/suites`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'A' });
+    const suiteB = await request(server)
+      .post(`/projects/${projectId}/suites`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'B' });
+    const move = (suiteId: string, parentId: string) =>
+      request(server)
+        .patch(`/projects/${projectId}/suites/${suiteId}`)
+        .set('Cookie', owner.cookie)
+        .set('X-CSRF-Token', owner.csrf)
+        .send({ parentId });
+    const [first, second] = await Promise.all([
+      move(suiteA.body.id as string, suiteB.body.id as string),
+      move(suiteB.body.id as string, suiteA.body.id as string),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 400]);
+    const rejected = first.status === 400 ? first : second;
+    expect(rejected.body.message).toBe(
+      'Não é possível mover uma suíte para dentro de uma sub-suíte',
+    );
+    const moved = await admin.auditLog.findFirst({
+      where: { tenantId: data.acme.id, action: 'suite.moved' },
+    });
+    expect(moved?.resourceType).toBe('suite');
+
+    const rows = await admin.suite.findMany({
+      where: { projectId },
+      select: { id: true, parentId: true },
+    });
+    const parentById = new Map(rows.map((row) => [row.id, row.parentId]));
+    for (const row of rows) {
+      const seen = new Set<string>();
+      let current = row.parentId;
+      while (current) {
+        expect(current).not.toBe(row.id);
+        expect(seen.has(current)).toBe(false);
+        seen.add(current);
+        current = parentById.get(current) ?? null;
+      }
+    }
+  });
+
+  it('nulls only the environment and sprint on linked runs when they are deleted', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const created = await request(server)
+      .post('/projects')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ code: 'RUNS', name: 'Runs' });
+    const projectId = created.body.id as string;
+    const environment = await request(server)
+      .post(`/projects/${projectId}/environments`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Preview', slug: 'preview', isDefault: true });
+    const sprint = await request(server)
+      .post(`/projects/${projectId}/sprints`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Sprint', startDate: '2026-12-01', endDate: '2026-12-14' });
+    expect(environment.status).toBe(201);
+    expect(sprint.status).toBe(201);
+    const run = await admin.testRun.create({
+      data: {
+        tenantId: data.acme.id,
+        projectId,
+        environmentId: environment.body.id as string,
+        sprintId: sprint.body.id as string,
+        title: 'Run vinculado',
+      },
+    });
+
+    const deletedEnvironment = await request(server)
+      .delete(`/projects/${projectId}/environments/${environment.body.id}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf);
+    expect(deletedEnvironment.status).toBe(200);
+    const afterEnvironment = await admin.testRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(afterEnvironment.tenantId).toBe(data.acme.id);
+    expect(afterEnvironment.environmentId).toBeNull();
+    expect(afterEnvironment.sprintId).toBe(sprint.body.id);
+
+    const deletedSprint = await request(server)
+      .delete(`/projects/${projectId}/sprints/${sprint.body.id}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf);
+    expect(deletedSprint.status).toBe(200);
+    const afterSprint = await admin.testRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(afterSprint.tenantId).toBe(data.acme.id);
+    expect(afterSprint.environmentId).toBeNull();
+    expect(afterSprint.sprintId).toBeNull();
+
+    const constraints = await admin.$queryRaw<Array<{ name: string; def: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS def
+      FROM pg_constraint
+      WHERE conname IN ('test_runs_tenant_environment_fkey', 'test_runs_tenant_sprint_fkey')
+    `;
+    const joined = constraints.map((row) => row.def.toLowerCase()).join('\n');
+    expect(joined).toContain('on delete set null (environment_id)');
+    expect(joined).toContain('on delete set null (sprint_id)');
+    const indexes = await admin.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname FROM pg_indexes WHERE indexname = 'environments_one_default_per_project_idx'
+    `;
+    expect(indexes).toHaveLength(1);
+  });
+
+  it('rejects archived mutations, bad dates, credential urls, foreign parents, and weak roles', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const other = await login(data.other.email);
+    const viewer = await login(data.viewer.email);
+    const qa = await login(data.qa.email);
+    const lead = await login(data.lead.email);
+    const created = await request(server)
+      .post('/projects')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ code: 'GATE', name: 'Gate' });
+    const otherProject = await request(server)
+      .post('/projects')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ code: 'OTHER', name: 'Outro' });
+    const projectId = created.body.id as string;
+    const otherProjectId = otherProject.body.id as string;
+    const link = (userId: string, role: 'VIEWER' | 'QA' | 'QA_LEAD') =>
+      admin.projectMembership.create({
+        data: { tenantId: data.acme.id, projectId, userId, role },
+      });
+    await link(data.viewer.id, 'VIEWER');
+    await link(data.qa.id, 'QA');
+    await link(data.lead.id, 'QA_LEAD');
+
+    const foreignSuite = await request(server)
+      .post(`/projects/${otherProjectId}/suites`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Fora' });
+    const crossParent = await request(server)
+      .post(`/projects/${projectId}/suites`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Dentro', parentId: foreignSuite.body.id });
+    expect(crossParent.status).toBe(400);
+    expect(crossParent.body.message).toBe('A suíte pai não pertence a este projeto');
+
+    const impossible = await request(server)
+      .post(`/projects/${projectId}/sprints`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Inválida', startDate: '2026-02-31', endDate: '2026-03-01' });
+    expect(impossible.status).toBe(400);
+
+    const credentials = await request(server)
+      .post(`/projects/${projectId}/environments`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Segredo', slug: 'segredo', baseUrl: 'https://user:pass@preview.example' });
+    expect(credentials.status).toBe(400);
+
+    const badId = await request(server)
+      .patch(`/projects/${projectId}/environments/not-a-uuid`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Nope' });
+    expect(badId.status).toBe(400);
+
+    const environment = await request(server)
+      .post(`/projects/${projectId}/environments`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Preview', slug: 'preview' });
+    const sprint = await request(server)
+      .post(`/projects/${projectId}/sprints`)
+      .set('Cookie', lead.cookie)
+      .set('X-CSRF-Token', lead.csrf)
+      .send({ name: 'Sprint', startDate: '2026-12-01', endDate: '2026-12-14' });
+    const suite = await request(server)
+      .post(`/projects/${projectId}/suites`)
+      .set('Cookie', qa.cookie)
+      .set('X-CSRF-Token', qa.csrf)
+      .send({ name: 'Raiz' });
+    expect(environment.status).toBe(201);
+    expect(sprint.status).toBe(201);
+    expect(suite.status).toBe(201);
+
+    const qaEnvironment = await request(server)
+      .patch(`/projects/${projectId}/environments/${environment.body.id}`)
+      .set('Cookie', qa.cookie)
+      .set('X-CSRF-Token', qa.csrf)
+      .send({ name: 'QA não edita' });
+    const viewerSuite = await request(server)
+      .patch(`/projects/${projectId}/suites/${suite.body.id}`)
+      .set('Cookie', viewer.cookie)
+      .set('X-CSRF-Token', viewer.csrf)
+      .send({ name: 'Viewer não edita' });
+    const leadSuite = await request(server)
+      .patch(`/projects/${projectId}/suites/${suite.body.id}`)
+      .set('Cookie', lead.cookie)
+      .set('X-CSRF-Token', lead.csrf)
+      .send({ name: 'Lead edita' });
+    expect(qaEnvironment.status).toBe(403);
+    expect(viewerSuite.status).toBe(403);
+    expect(leadSuite.status).toBe(200);
+
+    const child = await request(server)
+      .post(`/projects/${projectId}/suites`)
+      .set('Cookie', qa.cookie)
+      .set('X-CSRF-Token', qa.csrf)
+      .send({ name: 'Filha', parentId: suite.body.id });
+    await admin.testCase.create({
+      data: {
+        tenantId: data.acme.id,
+        projectId,
+        suiteId: suite.body.id as string,
+        code: 'GATE-1',
+      },
+    });
+    await admin.testCase.create({
+      data: {
+        tenantId: data.acme.id,
+        projectId,
+        suiteId: child.body.id as string,
+        code: 'GATE-2',
+      },
+    });
+    const removed = await request(server)
+      .delete(`/projects/${projectId}/suites/${suite.body.id}`)
+      .set('Cookie', qa.cookie)
+      .set('X-CSRF-Token', qa.csrf);
+    expect(removed.status).toBe(200);
+    const surviving = await admin.suite.findUniqueOrThrow({
+      where: { id: child.body.id as string },
+    });
+    expect(surviving.parentId).toBeNull();
+    const movedCase = await admin.testCase.findFirstOrThrow({ where: { code: 'GATE-1' } });
+    const childCase = await admin.testCase.findFirstOrThrow({ where: { code: 'GATE-2' } });
+    expect(movedCase.suiteId).toBeNull();
+    expect(movedCase.tenantId).toBe(data.acme.id);
+    expect(childCase.suiteId).toBe(child.body.id);
+
+    const foreignPatch = await request(server)
+      .patch(`/projects/${projectId}/environments/${environment.body.id}`)
+      .set('Cookie', other.cookie)
+      .set('X-CSRF-Token', other.csrf)
+      .send({ name: 'Vazado' });
+    const foreignSprint = await request(server)
+      .delete(`/projects/${projectId}/sprints/${sprint.body.id}`)
+      .set('Cookie', other.cookie)
+      .set('X-CSRF-Token', other.csrf);
+    const foreignSuiteDelete = await request(server)
+      .delete(`/projects/${projectId}/suites/${child.body.id}`)
+      .set('Cookie', other.cookie)
+      .set('X-CSRF-Token', other.csrf);
+    expect(foreignPatch.status).toBe(404);
+    expect(foreignSprint.status).toBe(404);
+    expect(foreignSuiteDelete.status).toBe(404);
+
+    const archived = await request(server)
+      .post(`/projects/${projectId}/archive`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf);
+    expect(archived.status).toBe(200);
+    const archivedWrite = await request(server)
+      .post(`/projects/${projectId}/environments`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Bloqueado', slug: 'bloqueado' });
+    const archivedMeta = await request(server)
+      .patch(`/projects/${projectId}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Não muda' });
+    expect(archivedWrite.status).toBe(409);
+    expect(archivedMeta.status).toBe(409);
+    const restored = await request(server)
+      .post(`/projects/${projectId}/unarchive`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf);
+    expect(restored.status).toBe(200);
+    expect(restored.body.archivedAt).toBeNull();
+    const afterRestore = await request(server)
+      .patch(`/projects/${projectId}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ name: 'Restaurado' });
+    expect(afterRestore.status).toBe(200);
+
+    const actions = (
+      await admin.auditLog.findMany({
+        where: { tenantId: data.acme.id },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((entry) => entry.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'project.created',
+        'project.archived',
+        'project.unarchived',
+        'project.updated',
+        'environment.created',
+        'sprint.created',
+        'suite.created',
+        'suite.updated',
+        'suite.deleted',
+      ]),
+    );
   });
 });

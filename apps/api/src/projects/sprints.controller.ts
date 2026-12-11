@@ -52,7 +52,7 @@ export class SprintsController {
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(createSprintSchema)) body: CreateSprintInput,
   ) {
-    return this.sprints.create(req.activeTenantId!, projectId, body);
+    return this.sprints.create(req.activeTenantId!, req.user!.id, projectId, body);
   }
 
   @Patch(':sprintId')
@@ -65,7 +65,7 @@ export class SprintsController {
     @Param('sprintId') sprintId: string,
     @Body(new ZodValidationPipe(updateSprintSchema)) body: UpdateSprintInput,
   ) {
-    return this.sprints.update(req.activeTenantId!, projectId, sprintId, body);
+    return this.sprints.update(req.activeTenantId!, req.user!.id, projectId, sprintId, body);
   }
 
   @Delete(':sprintId')
@@ -77,6 +77,6 @@ export class SprintsController {
     @Param('projectId') projectId: string,
     @Param('sprintId') sprintId: string,
   ) {
-    return this.sprints.remove(req.activeTenantId!, projectId, sprintId);
+    return this.sprints.remove(req.activeTenantId!, req.user!.id, projectId, sprintId);
   }
 }

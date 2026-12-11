@@ -100,7 +100,7 @@ export class ProjectsController {
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(updateProjectSchema)) body: UpdateProjectInput,
   ) {
-    return this.projects.update(req.activeTenantId!, projectId, body);
+    return this.projects.update(req.activeTenantId!, req.user!.id, projectId, body);
   }
 
   @Post(':projectId/archive')
@@ -110,5 +110,14 @@ export class ProjectsController {
   @ApiOperation({ summary: 'Arquiva logicamente um projeto (Owner ou Admin)' })
   archive(@Req() req: Request, @Param('projectId') projectId: string) {
     return this.projects.archive(req.activeTenantId!, req.user!.id, projectId, req.tenantRole!);
+  }
+
+  @Post(':projectId/unarchive')
+  @HttpCode(200)
+  @RequireTenantRole('MEMBER')
+  @RequireProjectRole('VIEWER')
+  @ApiOperation({ summary: 'Restaura um projeto arquivado (Owner ou Admin)' })
+  unarchive(@Req() req: Request, @Param('projectId') projectId: string) {
+    return this.projects.unarchive(req.activeTenantId!, req.user!.id, projectId, req.tenantRole!);
   }
 }

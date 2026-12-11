@@ -14,13 +14,23 @@ export const listProjectsQuerySchema = z.object({
   includeArchived: z.enum(['true', 'false']).optional(),
 });
 
+function isHttpUrlWithoutCredentials(value: string): boolean {
+  if (!value.startsWith('http://') && !value.startsWith('https://')) return false;
+  try {
+    const url = new URL(value);
+    return url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
+
 const httpUrl = z
   .string()
   .trim()
   .url('Informe uma URL http(s)')
   .max(2000)
-  .refine((value) => value.startsWith('http://') || value.startsWith('https://'), {
-    message: 'Informe uma URL http(s)',
+  .refine(isHttpUrlWithoutCredentials, {
+    message: 'Informe uma URL http(s) sem credenciais',
   });
 
 const optionalHttpUrl = z
@@ -54,7 +64,22 @@ export const updateEnvironmentSchema = z
     { message: 'Nada para atualizar' },
   );
 
-const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a data no formato AAAA-MM-DD');
+function isCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+const dateOnly = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a data no formato AAAA-MM-DD')
+  .refine(isCalendarDate, 'Informe uma data de calendário válida');
 
 export const createSprintSchema = z
   .object({
