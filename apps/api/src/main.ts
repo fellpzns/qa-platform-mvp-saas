@@ -1,22 +1,22 @@
+import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { configureApp } from './configure-app';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
-  configureApp(app);
+  app.enableShutdownHooks();
 
   const config = new DocumentBuilder()
     .setTitle('QA Platform API')
-    .setDescription('Autenticação, multi-tenant e RBAC zero-trust por projeto.')
-    .setVersion('1.0')
-    .addCookieAuth('session')
-    .addApiKey({ type: 'apiKey', name: 'X-CSRF-Token', in: 'header' }, 'csrf')
+    .setDescription('Multi-tenant QA platform HTTP API')
+    .setVersion('0.1.0')
     .build();
-  SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, config));
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('api/docs', app, document);
 
-  await app.listen(process.env.PORT ?? 3001);
+  const port = Number(process.env.API_PORT ?? process.env.PORT ?? 3001);
+  await app.listen(port);
 }
 
 void bootstrap();

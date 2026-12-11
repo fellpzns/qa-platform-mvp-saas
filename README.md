@@ -1,46 +1,35 @@
 # QA Platform
 
-Monorepo da plataforma de QA com autenticação por sessão, organizações isoladas por row-level security e RBAC zero-trust por projeto.
+Monorepo for a multi-tenant QA platform. PostgreSQL row-level security is fail-closed: a query only sees a tenant after `withTenantContext` sets `app.current_tenant_id` for that transaction.
 
-## Subir localmente
+## Layout
 
-Requer Node.js 22+, pnpm e PostgreSQL 16.
+- `apps/api` — NestJS, Prisma, OpenAPI at `/api/docs`, `/health`
+- `apps/web` — Next.js App Router
+- `apps/worker` — BullMQ workers for `ci-ingestion` and `evidence-redaction`
+- `packages/shared` — roles, Zod schemas, queue names
+- `docker-compose.yml` — PostgreSQL 16, Redis 7, MinIO (`staging`, `evidence`)
+
+## Local stack
 
 ```bash
+cp .env.example .env
 docker compose up -d
+set -a && source .env && set +a
 pnpm install
-cp apps/api/.env.example apps/api/.env
 pnpm db:migrate
 pnpm db:seed
-pnpm --filter api start:dev
-pnpm --filter web dev
 ```
 
-A API sobe em `http://localhost:3001` (OpenAPI em `/docs`) e a interface em `http://localhost:3000`.
+`db_migrator` owns the schema and runs migrations. `db_app` is `NOINHERIT LOGIN NOBYPASSRLS` and is the runtime role. Tenant-scoped tables force row-level security. `audit_logs` and `test_case_versions` reject `UPDATE` and `DELETE`.
 
-A API conecta como `db_app`, um papel sem superusuário e sem dono das tabelas, então o PostgreSQL aplica as políticas de RLS. Migrações e o seed usam o superusuário `postgres`.
-
-## Credenciais de demonstração
-
-Senha de todos os usuários semeados: `Password123!`
-
-| E-mail | Organização | Papel | O que você vê |
-| --- | --- | --- | --- |
-| `alice@acme.test` | Acme e Globex | Owner na Acme, Admin na Globex | Todos os projetos da organização ativa. Pode convidar membros. |
-| `bob@acme.test` | Acme | Member | Nenhum projeto. Acesso zero-trust: a lista fica vazia e a URL direta de um projeto não revela que ele existe. |
-| `carol@globex.test` | Globex | Owner | O projeto `PAY`. |
-
-Projetos semeados: `WEB` e `API` na Acme, `PAY` na Globex.
-
-## Verificação
+## Checks
 
 ```bash
 pnpm lint
 pnpm typecheck
+pnpm test
+pnpm --filter @qa/api test:integration
 pnpm build
-pnpm test:unit
-pnpm test:integration
-pnpm test:e2e
+pnpm --filter @qa/web test:e2e
 ```
-
-Os testes de integração usam o banco `qa_test` e a conexão `db_app`. O Playwright usa o banco `qa` já semeado.

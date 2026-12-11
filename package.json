@@ -1,28 +1,39 @@
 {
-  "name": "qa-platform-mvp-saas",
+  "name": "qa-platform",
   "private": true,
+  "version": "0.1.0",
   "packageManager": "pnpm@10.33.4",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "lint": "pnpm -r --if-present lint",
-    "typecheck": "pnpm -r --if-present typecheck",
-    "build": "pnpm -r --if-present build",
-    "test:unit": "pnpm --filter api test:unit",
-    "test:integration": "pnpm --filter api test:integration",
-    "test:e2e": "pnpm --filter web test:e2e",
-    "db:up": "docker compose up -d --wait",
-    "db:migrate": "pnpm --filter api prisma:migrate && pnpm --filter api prisma:migrate:test",
-    "db:seed": "pnpm --filter api prisma:seed"
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:integration": "pnpm --filter @qa/api test:integration",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:migrate": "pnpm --filter @qa/api db:migrate",
+    "db:seed": "pnpm --filter @qa/api db:seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "prettier": "^3.7.4",
+    "turbo": "^2.7.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "@prisma/client",
       "@prisma/engines",
-      "argon2",
+      "prisma",
       "esbuild",
-      "prisma"
+      "sharp",
+      "unrs-resolver"
     ]
   }
 }

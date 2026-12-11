@@ -2,11 +2,13 @@ node_modules
 dist
 .next
 coverage
+.turbo
 .env
-.env.local
+.env.*
+!.env.example
 *.log
+*.tsbuildinfo
 playwright-report
 test-results
-.turbo
-*.tsbuildinfo
-apps/api/prisma/*.db
+blob-report
+.prisma
