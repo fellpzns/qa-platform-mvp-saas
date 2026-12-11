@@ -21,8 +21,9 @@ function OrgChooser() {
       router.replace('/login');
       return;
     }
-    if (me.tenants.length === 1 && !choose) {
-      router.replace(`/${me.tenants[0].slug}/projects`);
+    const only = me.tenants[0];
+    if (me.tenants.length === 1 && only && !choose) {
+      router.replace(`/${only.slug}/projects`);
     }
   }, [loading, me, choose, router]);
 

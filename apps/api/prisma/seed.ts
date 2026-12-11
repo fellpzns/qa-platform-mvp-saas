@@ -1,5 +1,6 @@
-import { createHash, scryptSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
+import * as argon2 from 'argon2';
 import { withTenantContext } from '../src/prisma/tenant-context';
 
 const id = {
@@ -36,9 +37,15 @@ const id = {
   tokenB: 'b1000000-0000-4000-8000-0000000000b1',
 } as const;
 
-function passwordHash(password: string): string {
-  const salt = 'qa-platform-seed-v1';
-  return `scrypt$${salt}$${scryptSync(password, salt, 32).toString('hex')}`;
+const DEMO_PASSWORD = 'Password123!';
+
+async function passwordHash(password: string): Promise<string> {
+  return argon2.hash(password, {
+    type: argon2.argon2id,
+    memoryCost: 19456,
+    timeCost: 2,
+    parallelism: 1,
+  });
 }
 
 function sha256(value: string): string {
@@ -85,6 +92,14 @@ async function seedTenantA(prisma: PrismaClient): Promise<void> {
         code: 'WEB',
         name: 'Checkout Web',
         description: 'Customer checkout for Tenant A',
+      },
+    });
+    await tx.project.create({
+      data: {
+        tenantId: id.tenantA,
+        code: 'API',
+        name: 'API de pedidos',
+        description: 'Serviço de pedidos da Acme',
       },
     });
     await tx.projectMembership.createMany({
@@ -491,6 +506,34 @@ async function seedTenantB(prisma: PrismaClient): Promise<void> {
   });
 }
 
+async function seedDemoAccounts(prisma: PrismaClient, hash: string): Promise<void> {
+  const alice = await prisma.user.create({
+    data: { email: 'alice@acme.test', name: 'Alice Moraes', passwordHash: hash },
+  });
+  const bob = await prisma.user.create({
+    data: { email: 'bob@acme.test', name: 'Bob Lima', passwordHash: hash },
+  });
+  const carol = await prisma.user.create({
+    data: { email: 'carol@globex.test', name: 'Carol Dias', passwordHash: hash },
+  });
+  await withTenantContext(prisma, id.tenantA, async (tx) => {
+    await tx.tenantMembership.createMany({
+      data: [
+        { tenantId: id.tenantA, userId: alice.id, role: 'OWNER' },
+        { tenantId: id.tenantA, userId: bob.id, role: 'MEMBER' },
+      ],
+    });
+  });
+  await withTenantContext(prisma, id.tenantB, async (tx) => {
+    await tx.tenantMembership.createMany({
+      data: [
+        { tenantId: id.tenantB, userId: alice.id, role: 'ADMIN' },
+        { tenantId: id.tenantB, userId: carol.id, role: 'OWNER' },
+      ],
+    });
+  });
+}
+
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
@@ -500,7 +543,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    const hash = passwordHash('Password123!');
+    const hash = await passwordHash(DEMO_PASSWORD);
     await prisma.user.createMany({
       data: [
         { id: id.ada, email: 'ada@acme.test', name: 'Ada Owner', passwordHash: hash },
@@ -510,11 +553,11 @@ async function main(): Promise<void> {
     });
     await prisma.tenant.createMany({
       data: [
-        { id: id.tenantA, slug: 'acme', name: 'Tenant A', plan: 'pro' },
+        { id: id.tenantA, slug: 'acme', name: 'Acme', plan: 'pro' },
         {
           id: id.tenantB,
           slug: 'globex',
-          name: 'Tenant B',
+          name: 'Globex',
           plan: 'free',
           evidenceRetentionDays: 30,
         },
@@ -523,7 +566,8 @@ async function main(): Promise<void> {
 
     await seedTenantA(prisma);
     await seedTenantB(prisma);
-    console.log('Seeded Tenant A (acme) and Tenant B (globex).');
+    await seedDemoAccounts(prisma, hash);
+    console.log('Seeded Acme and Globex. Demo password for every user: Password123!');
   } finally {
     await prisma.$disconnect();
   }

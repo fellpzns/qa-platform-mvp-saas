@@ -51,11 +51,13 @@ export class AuthService implements OnModuleInit {
     }
 
     await this.sessions.revokeAllForUser(user.id);
-    const memberships = await this.prisma.tenantMembership.findMany({
-      where: { userId: user.id },
-      include: { tenant: true },
-      orderBy: { tenant: { name: 'asc' } },
-    });
+    const memberships = await this.prisma.withUserContext(user.id, (tx) =>
+      tx.tenantMembership.findMany({
+        where: { userId: user.id },
+        include: { tenant: true },
+        orderBy: { tenant: { name: 'asc' } },
+      }),
+    );
     const activeTenantId = memberships[0]?.tenantId ?? null;
     const issued = await this.sessions.create({ userId: user.id, activeTenantId });
     const profile = await this.profile(user.id, activeTenantId, issued.csrfToken);
@@ -71,9 +73,11 @@ export class AuthService implements OnModuleInit {
     sessionId: string,
     tenantId: string,
   ): Promise<AuthProfile & { token: string }> {
-    const membership = await this.prisma.tenantMembership.findUnique({
-      where: { userId_tenantId: { userId, tenantId } },
-    });
+    const membership = await this.prisma.withTenantContext(tenantId, (tx) =>
+      tx.tenantMembership.findUnique({
+        where: { tenantId_userId: { tenantId, userId } },
+      }),
+    );
     if (!membership) {
       throw new ForbiddenException('Você não pertence a esta organização');
     }
@@ -89,11 +93,13 @@ export class AuthService implements OnModuleInit {
     csrfToken: string,
   ): Promise<AuthProfile> {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    const memberships = await this.prisma.tenantMembership.findMany({
-      where: { userId },
-      include: { tenant: true },
-      orderBy: { tenant: { name: 'asc' } },
-    });
+    const memberships = await this.prisma.withUserContext(userId, (tx) =>
+      tx.tenantMembership.findMany({
+        where: { userId },
+        include: { tenant: true },
+        orderBy: { tenant: { name: 'asc' } },
+      }),
+    );
 
     const tenants: TenantSummary[] = [];
     for (const membership of memberships) {
@@ -123,7 +129,10 @@ export class AuthService implements OnModuleInit {
     enabled: boolean;
     provider: string | null;
   }> {
-    const connection = await this.prisma.ssoConnection.findUnique({ where: { domain } });
+    const connection = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.sso_lookup_domain', ${domain}, true)`;
+      return tx.ssoConnection.findFirst({ where: { domain } });
+    });
     return {
       domain,
       enabled: connection?.enabled ?? false,

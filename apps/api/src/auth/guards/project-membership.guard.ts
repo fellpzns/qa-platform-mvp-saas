@@ -42,11 +42,11 @@ export class ProjectMembershipGuard implements CanActivate {
     const decision = await this.prisma.withTenantContext(tenantId, async (tx) => {
       const project = await tx.project.findUnique({ where: { id: projectId } });
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId: user.id, tenantId } },
+        where: { tenantId_userId: { tenantId, userId: user.id } },
       });
       const link = project
         ? await tx.projectMembership.findUnique({
-            where: { userId_projectId: { userId: user.id, projectId } },
+            where: { tenantId_projectId_userId: { tenantId, projectId, userId: user.id } },
           })
         : null;
       return decideProjectAccess({

@@ -74,7 +74,7 @@ export class MembersService {
       }
 
       const already = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId: user.id, tenantId } },
+        where: { tenantId_userId: { tenantId, userId: user.id } },
       });
       if (already) throw new ConflictException('Este usuário já é membro desta organização');
 
@@ -85,9 +85,9 @@ export class MembersService {
         tenantId,
         actorUserId,
         action: 'member.invited',
-        targetType: 'user',
-        targetId: user.id,
-        metadata: { email: user.email, role, created },
+        resourceType: 'user',
+        resourceId: user.id,
+        payload: { email: user.email, role, created },
       });
 
       return {
@@ -103,23 +103,23 @@ export class MembersService {
     this.assertUuid(userId, 'Membro não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
       if (membership.role === 'OWNER' && role !== 'OWNER') {
         await this.assertNotLastOwner(tx, tenantId);
       }
       await tx.tenantMembership.update({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
         data: { role },
       });
       await this.audit.write(tx, {
         tenantId,
         actorUserId,
         action: 'member.role_changed',
-        targetType: 'user',
-        targetId: userId,
-        metadata: { from: membership.role, to: role },
+        resourceType: 'user',
+        resourceId: userId,
+        payload: { from: membership.role, to: role },
       });
       return { userId, role };
     });
@@ -136,17 +136,17 @@ export class MembersService {
     this.assertUuid(projectId, 'Projeto não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
 
       const previous = await tx.projectMembership.findUnique({
-        where: { userId_projectId: { userId, projectId } },
+        where: { tenantId_projectId_userId: { tenantId, projectId, userId } },
       });
       const link = await tx.projectMembership.upsert({
-        where: { userId_projectId: { userId, projectId } },
+        where: { tenantId_projectId_userId: { tenantId, projectId, userId } },
         update: { role },
         create: { userId, projectId, tenantId, role },
       });
@@ -154,9 +154,9 @@ export class MembersService {
         tenantId,
         actorUserId,
         action: 'project_membership.assigned',
-        targetType: 'project_membership',
-        targetId: link.id,
-        metadata: {
+        resourceType: 'project_membership',
+        resourceId: link.id,
+        payload: {
           userId,
           projectId,
           projectCode: project.code,
@@ -175,7 +175,7 @@ export class MembersService {
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
       const link = await tx.projectMembership.findUnique({
-        where: { userId_projectId: { userId, projectId } },
+        where: { tenantId_projectId_userId: { tenantId, projectId, userId } },
       });
       if (!link) throw new NotFoundException('Acesso ao projeto não encontrado');
       await tx.projectMembership.delete({ where: { id: link.id } });
@@ -183,9 +183,9 @@ export class MembersService {
         tenantId,
         actorUserId,
         action: 'project_membership.revoked',
-        targetType: 'project_membership',
-        targetId: link.id,
-        metadata: { userId, projectId, projectCode: project.code, role: link.role },
+        resourceType: 'project_membership',
+        resourceId: link.id,
+        payload: { userId, projectId, projectCode: project.code, role: link.role },
       });
       return { ok: true };
     });
@@ -195,21 +195,21 @@ export class MembersService {
     this.assertUuid(userId, 'Membro não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
       if (membership.role === 'OWNER') await this.assertNotLastOwner(tx, tenantId);
       await tx.projectMembership.deleteMany({ where: { userId, tenantId } });
       await tx.tenantMembership.delete({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       await this.audit.write(tx, {
         tenantId,
         actorUserId,
         action: 'member.removed',
-        targetType: 'user',
-        targetId: userId,
-        metadata: { role: membership.role },
+        resourceType: 'user',
+        resourceId: userId,
+        payload: { role: membership.role },
       });
       return { ok: true };
     });

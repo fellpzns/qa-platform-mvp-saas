@@ -6,11 +6,13 @@
     "dev": "next dev --hostname 127.0.0.1 --port 3000",
     "build": "next build",
     "start": "next start --port 3000",
-    "lint": "eslint app e2e playwright.config.ts",
+    "lint": "eslint app components lib e2e playwright.config.ts tailwind.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
     "next": "^15.5.7",
     "react": "^19.2.1",
     "react-dom": "^19.2.1"

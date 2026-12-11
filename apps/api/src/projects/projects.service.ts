@@ -17,7 +17,7 @@ export class ProjectsService {
   async list(tenantId: string, userId: string) {
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) return [];
 
@@ -40,12 +40,12 @@ export class ProjectsService {
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
       const membership = await tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId, tenantId } },
+        where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Projeto não encontrado');
       if (isOrgWideRole(membership.role)) return { ...project, role: membership.role };
       const link = await tx.projectMembership.findUnique({
-        where: { userId_projectId: { userId, projectId } },
+        where: { tenantId_projectId_userId: { tenantId, projectId, userId } },
       });
       return { ...project, role: link?.role ?? 'VIEWER' };
     });

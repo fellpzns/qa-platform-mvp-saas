@@ -21,8 +21,9 @@ export class LoginRateLimiter {
   consume(key: string): Allowed | Limited {
     const now = Date.now();
     const recent = (this.hits.get(key) ?? []).filter((stamp) => now - stamp < this.windowMs);
-    if (recent.length >= this.limit) {
-      const retryAfter = Math.max(1, Math.ceil((recent[0] + this.windowMs - now) / 1000));
+    const oldest = recent[0];
+    if (oldest !== undefined && recent.length >= this.limit) {
+      const retryAfter = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
       this.hits.set(key, recent);
       return { allowed: false, retryAfter };
     }

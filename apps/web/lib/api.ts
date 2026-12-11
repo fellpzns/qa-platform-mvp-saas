@@ -3,7 +3,8 @@ let csrfToken: string | null = null;
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
+  const value = match?.[1];
+  return value ? decodeURIComponent(value) : null;
 }
 
 export class ApiError extends Error {

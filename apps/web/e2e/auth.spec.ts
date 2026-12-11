@@ -29,7 +29,7 @@ test('trocar a organização atualiza os projetos visíveis', async ({ page }) =
 
   await page.getByTestId('org-switcher').selectOption({ label: 'Globex' });
   await expect(page).toHaveURL(/\/globex\/projects/);
-  await expect(page.getByTestId('project-row-PAY')).toBeVisible();
+  await expect(page.getByTestId('project-row-BILL')).toBeVisible();
   await expect(page.getByTestId('project-row-WEB')).toHaveCount(0);
   await expect(page.getByTestId('project-row-API')).toHaveCount(0);
 });

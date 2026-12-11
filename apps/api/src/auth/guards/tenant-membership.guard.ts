@@ -28,7 +28,7 @@ export class TenantMembershipGuard implements CanActivate {
 
     const membership = await this.prisma.withTenantContext(tenantId, (tx) =>
       tx.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId: user.id, tenantId } },
+        where: { tenantId_userId: { tenantId, userId: user.id } },
       }),
     );
     if (!membership) {

@@ -9,9 +9,9 @@ export class AuditService {
       tenantId: string;
       actorUserId: string;
       action: string;
-      targetType: string;
-      targetId: string;
-      metadata?: Prisma.InputJsonValue;
+      resourceType: string;
+      resourceId?: string | null;
+      payload?: Prisma.InputJsonValue;
     },
   ): Promise<void> {
     await tx.auditLog.create({
@@ -19,9 +19,9 @@ export class AuditService {
         tenantId: input.tenantId,
         actorUserId: input.actorUserId,
         action: input.action,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        metadata: input.metadata ?? {},
+        resourceType: input.resourceType,
+        resourceId: input.resourceId ?? null,
+        payload: input.payload ?? {},
       },
     });
   }

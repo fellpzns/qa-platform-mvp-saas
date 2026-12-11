@@ -32,7 +32,7 @@ describe('auth, RLS and RBAC', () => {
   beforeAll(async () => {
     execSync('pnpm exec prisma migrate deploy', {
       cwd: process.cwd(),
-      env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL_ADMIN },
+      env: { ...process.env, DATABASE_URL: process.env.DATABASE_MIGRATOR_URL },
       stdio: 'inherit',
     });
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -45,22 +45,44 @@ describe('auth, RLS and RBAC', () => {
   });
 
   beforeEach(async () => {
-    await admin.$executeRawUnsafe(
-      'TRUNCATE TABLE audit_logs, project_memberships, sessions, tenant_memberships, projects, sso_connections, users, tenants CASCADE',
-    );
+    await admin.$executeRawUnsafe(`
+      TRUNCATE TABLE
+        sessions,
+        external_links,
+        evidence_artifacts,
+        quarantine_items,
+        ci_ingestions,
+        test_results,
+        test_run_cases,
+        test_runs,
+        test_case_versions,
+        test_cases,
+        suites,
+        sprints,
+        environments,
+        project_memberships,
+        projects,
+        api_tokens,
+        sso_connections,
+        tenant_memberships,
+        audit_logs,
+        users,
+        tenants
+      RESTART IDENTITY CASCADE
+    `);
     limiter.configure(100, 60_000);
     limiter.reset();
   });
 
   afterAll(async () => {
-    await app.close();
-    await admin.$disconnect();
+    if (app) await app.close();
+    if (admin) await admin.$disconnect();
   });
 
   async function fixture() {
     const hash = await app.get(PasswordService).hash(PASSWORD);
-    const acme = await admin.tenant.create({ data: { name: 'Acme', slug: 'acme' } });
-    const globex = await admin.tenant.create({ data: { name: 'Globex', slug: 'globex' } });
+    const acme = await admin.tenant.create({ data: { name: 'Acme', slug: 'acme', plan: 'pro' } });
+    const globex = await admin.tenant.create({ data: { name: 'Globex', slug: 'globex', plan: 'free' } });
     const user = (email: string, name: string) =>
       admin.user.create({ data: { email, name, passwordHash: hash } });
     const owner = await user('owner@test.dev', 'Owner');
@@ -181,7 +203,9 @@ describe('auth, RLS and RBAC', () => {
     expect(switched.status).toBe(200);
     expect(switched.body.activeTenant.id).toBe(data.globex.id);
     const rotated = cookieHeader(switched.headers['set-cookie']);
-    expect(rotated).not.toContain(second.cookie.split(';')[0].split('=')[1]);
+    const previousToken = second.cookie.split(';')[0]?.split('=')[1];
+    expect(previousToken).toBeTruthy();
+    expect(rotated).not.toContain(previousToken ?? '');
     expect((await request(server).get('/auth/me').set('Cookie', second.cookie)).status).toBe(401);
     const after = await request(server).get('/auth/me').set('Cookie', rotated);
     expect(after.body.activeTenant.slug).toBe('globex');
@@ -345,11 +369,11 @@ describe('auth, RLS and RBAC', () => {
   it('reports SSO status without starting an identity-provider flow', async () => {
     const data = await fixture();
     await admin.ssoConnection.create({
-      data: { domain: 'acme.test', provider: 'oidc', enabled: false, tenantId: data.acme.id },
+      data: { domain: 'acme.test', provider: 'OIDC', enabled: false, tenantId: data.acme.id, configEncrypted: 'enc:test' },
     });
     const known = await request(server).get('/auth/sso/status').query({ domain: 'acme.test' });
     const unknown = await request(server).get('/auth/sso/status').query({ domain: 'missing.test' });
-    expect(known.body).toEqual({ domain: 'acme.test', enabled: false, provider: 'oidc' });
+    expect(known.body).toEqual({ domain: 'acme.test', enabled: false, provider: 'OIDC' });
     expect(unknown.body).toEqual({ domain: 'missing.test', enabled: false, provider: null });
   });
 });

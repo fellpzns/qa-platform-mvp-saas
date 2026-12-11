@@ -22,10 +22,11 @@ describe('SessionService', () => {
 
   it('stores only the sha256 of the opaque session token', async () => {
     const issued = await service.create({ userId: 'user-1', activeTenantId: 'tenant-1' });
-    const stored = created[0].data.tokenHash;
+    const stored = created[0]?.data.tokenHash;
+    expect(stored).toBeDefined();
     expect(issued.token).not.toBe(stored);
     expect(stored).toBe(createHash('sha256').update(issued.token).digest('hex'));
-    expect(issued.csrfToken).toBe(created[0].data.csrfToken);
+    expect(issued.csrfToken).toBe(created[0]?.data.csrfToken);
     expect(issued.token.length).toBeGreaterThan(32);
   });
 
