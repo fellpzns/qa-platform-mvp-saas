@@ -23,7 +23,7 @@ pnpm db:seed
 
 `db_migrator` owns the schema and runs migrations. `db_app` is `NOINHERIT LOGIN NOBYPASSRLS` and is the runtime role. Tenant-scoped tables force row-level security. `audit_logs` and `test_case_versions` reject `UPDATE` and `DELETE`.
 
-Sessions live in `sessions`. The cookie stores an opaque token; the database stores only its SHA-256. Passwords use argon2id. Member invitations live in `tenant_invitations` and store only a SHA-256 of the invite token. The invited person opens `/invitations/:token`, sets a password when the account is new, or links an existing account without replacing its password. Open http://localhost:3000/login after seeding.
+Sessions live in `sessions`. The cookie stores an opaque token; the database stores only its SHA-256. Passwords use argon2id. Member invitations live in `tenant_invitations` and store only a SHA-256 of the invite token. The invited person opens `/invitations/:token`, sets a password when the account is new, or proves an existing account with its current password or a matching session. The raw invite token is returned only when `NODE_ENV` is not `production` and `EXPOSE_INVITE_TOKEN_FOR_DEV=true`. Open http://localhost:3000/login after seeding.
 
 ## Demo credentials
 

@@ -167,16 +167,23 @@ describe('registered route audit', () => {
 
     const projectRoutes = routes.filter((route) => route.path.includes(':projectId'));
     expect(projectRoutes.length).toBeGreaterThan(0);
+    const outsideAuthAndHealth = routes.filter(
+      (route) => route.path !== '/health' && !route.path.startsWith('/auth'),
+    );
+    expect(outsideAuthAndHealth.length).toBeGreaterThan(0);
     for (const route of routes) {
-      if (!route.public) {
+      const authOrHealth = route.path === '/health' || route.path.startsWith('/auth');
+      if (!authOrHealth) {
+        expect(route.public).toBe(false);
         expect(
           globalGuards.includes('SessionAuthGuard') || route.guards.includes('SessionAuthGuard'),
         ).toBe(true);
-      }
-      if (route.path.startsWith('/members') || route.path.startsWith('/projects')) {
-        expect(route.public).toBe(false);
         expect(route.tenantRole).toBeTruthy();
         expect(route.guards).toContain('TenantMembershipGuard');
+      } else if (!route.public) {
+        expect(
+          globalGuards.includes('SessionAuthGuard') || route.guards.includes('SessionAuthGuard'),
+        ).toBe(true);
       }
       if (route.path.includes(':projectId')) {
         expect(route.projectRole).toBeTruthy();

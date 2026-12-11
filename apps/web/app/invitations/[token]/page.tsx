@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { ApiError, api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 
 type InvitationPreview = {
   email: string;
@@ -10,17 +11,20 @@ type InvitationPreview = {
   role: string;
   tenantName: string;
   expiresAt: string;
-  passwordRequired: boolean;
 };
 
 export default function AcceptInvitationPage() {
   const params = useParams<{ token: string }>();
   const token = params.token;
+  const { me } = useAuth();
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
+  const signedInAsInvitee = Boolean(
+    preview && me?.user.email.toLowerCase() === preview.email.toLowerCase(),
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -48,7 +52,7 @@ export default function AcceptInvitationPage() {
         method: 'POST',
         body: JSON.stringify({
           token,
-          ...(preview.passwordRequired ? { password } : {}),
+          ...(password ? { password } : {}),
         }),
       });
       setDone(true);
@@ -79,37 +83,34 @@ export default function AcceptInvitationPage() {
         ) : preview ? (
           <form onSubmit={onSubmit}>
             <p className="mt-2 text-sm text-muted">
-              {preview.tenantName} convidou {preview.email}
-              {preview.passwordRequired
-                ? '. Crie uma senha para a conta nova.'
-                : '. A conta existente será vinculada, sem trocar a senha.'}
+              {preview.tenantName} convidou {preview.email}. Informe uma senha para criar a conta ou
+              confirme a senha atual se ela já existir.
             </p>
-            {preview.passwordRequired ? (
-              <>
-                <label className="mt-4 block text-sm font-medium" htmlFor="accept-password">
-                  Senha
-                </label>
-                <input
-                  id="accept-password"
-                  data-testid="accept-password"
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className="mt-1 h-10 w-full rounded border border-line bg-canvas px-3"
-                />
-              </>
-            ) : null}
+            <label className="mt-4 block text-sm font-medium" htmlFor="accept-password">
+              Senha
+            </label>
+            <input
+              id="accept-password"
+              data-testid="accept-password"
+              type="password"
+              required={!signedInAsInvitee}
+              minLength={signedInAsInvitee ? undefined : 8}
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="mt-1 h-10 w-full rounded border border-line bg-canvas px-3"
+            />
             <button
               type="submit"
               data-testid="accept-submit"
               disabled={pending}
               className="mt-5 h-10 w-full rounded bg-brand font-medium text-white disabled:opacity-60"
             >
-              {pending ? 'Aceitando…' : preview.passwordRequired ? 'Criar conta e entrar na organização' : 'Vincular conta'}
+              {pending ? 'Aceitando…' : 'Aceitar convite'}
             </button>
+            <a href="/login" className="mt-3 block text-center text-sm text-brand">
+              Entrar com uma conta existente
+            </a>
           </form>
         ) : !error ? (
           <p className="mt-4 text-sm text-muted">Carregando convite…</p>

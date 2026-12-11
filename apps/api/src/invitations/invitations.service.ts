@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma, ProjectRole } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -10,9 +11,18 @@ import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const INVALID_INVITE = 'Convite inválido ou expirado';
+const CONFIRM_ACCOUNT = 'Confirme a senha da conta para aceitar o convite';
 const PROJECT_ROLES = new Set<ProjectRole>(['QA_LEAD', 'QA', 'VIEWER']);
 
 type PendingInvitation = Prisma.TenantInvitationGetPayload<{ include: { tenant: true } }>;
+
+export type AcceptInvitationCommand = {
+  token: string;
+  name?: string;
+  password?: string;
+  currentPassword?: string;
+  actorEmail?: string | null;
+};
 
 function projectAssignments(
   value: Prisma.JsonValue | null,
@@ -42,72 +52,76 @@ export class InvitationsService {
   async preview(token: string) {
     const invitation = await this.findPending(token);
     if (!invitation) throw new BadRequestException(INVALID_INVITE);
-    const user = await this.prisma.user.findUnique({ where: { email: invitation.email } });
     return {
       email: invitation.email,
       name: invitation.name,
       role: invitation.role,
       tenantName: invitation.tenant.name,
       expiresAt: invitation.expiresAt,
-      passwordRequired: !user,
     };
   }
 
-  async accept(input: { token: string; name?: string; password?: string }) {
+  async accept(input: AcceptInvitationCommand) {
     const invitation = await this.findPending(input.token);
     if (!invitation) throw new BadRequestException(INVALID_INVITE);
+    const proof = input.currentPassword ?? input.password;
 
     return this.prisma.withTenantContext(invitation.tenantId, async (tx) => {
-      const current = await tx.tenantInvitation.findFirst({
+      const existing = await tx.user.findUnique({ where: { email: invitation.email } });
+      if (existing && !existing.isActive) {
+        throw new ForbiddenException('Conta desativada');
+      }
+      if (existing) {
+        await this.assertExistingAccountConsent(existing, input.actorEmail, proof);
+      } else if (!proof) {
+        throw new BadRequestException('Informe uma senha com pelo menos 8 caracteres');
+      }
+
+      const consumed = await tx.tenantInvitation.updateMany({
         where: {
           id: invitation.id,
           acceptedAt: null,
           revokedAt: null,
           expiresAt: { gt: new Date() },
         },
+        data: { acceptedAt: new Date() },
       });
-      if (!current) throw new BadRequestException(INVALID_INVITE);
+      if (consumed.count !== 1) throw new BadRequestException(INVALID_INVITE);
 
-      let user = await tx.user.findUnique({ where: { email: current.email } });
-      if (user && !user.isActive) {
-        throw new ForbiddenException('Conta desativada');
-      }
+      let user = existing;
       if (!user) {
-        if (!input.password) {
-          throw new BadRequestException('Informe uma senha com pelo menos 8 caracteres');
-        }
         user = await tx.user.create({
           data: {
-            email: current.email,
-            name: input.name?.trim() || current.name?.trim() || current.email,
-            passwordHash: await this.passwords.hash(input.password),
+            email: invitation.email,
+            name: input.name?.trim() || invitation.name?.trim() || invitation.email,
+            passwordHash: await this.passwords.hash(proof!),
           },
         });
       }
 
       const membership = await tx.tenantMembership.findUnique({
-        where: { tenantId_userId: { tenantId: current.tenantId, userId: user.id } },
+        where: { tenantId_userId: { tenantId: invitation.tenantId, userId: user.id } },
       });
       if (!membership) {
         await tx.tenantMembership.create({
-          data: { tenantId: current.tenantId, userId: user.id, role: current.role },
+          data: { tenantId: invitation.tenantId, userId: user.id, role: invitation.role },
         });
       }
 
-      for (const assignment of projectAssignments(current.projectAssignments)) {
+      for (const assignment of projectAssignments(invitation.projectAssignments)) {
         const project = await tx.project.findUnique({ where: { id: assignment.projectId } });
         if (!project) throw new BadRequestException('Projeto do convite não encontrado');
         await tx.projectMembership.upsert({
           where: {
             tenantId_projectId_userId: {
-              tenantId: current.tenantId,
+              tenantId: invitation.tenantId,
               projectId: assignment.projectId,
               userId: user.id,
             },
           },
           update: { role: assignment.role },
           create: {
-            tenantId: current.tenantId,
+            tenantId: invitation.tenantId,
             projectId: assignment.projectId,
             userId: user.id,
             role: assignment.role,
@@ -115,20 +129,29 @@ export class InvitationsService {
         });
       }
 
-      await tx.tenantInvitation.update({
-        where: { id: current.id },
-        data: { acceptedAt: new Date() },
-      });
       await this.audit.write(tx, {
-        tenantId: current.tenantId,
+        tenantId: invitation.tenantId,
         actorUserId: user.id,
         action: 'member.accepted',
         resourceType: 'user',
         resourceId: user.id,
-        payload: { email: user.email, role: current.role },
+        payload: { email: user.email, role: invitation.role },
       });
       return { ok: true as const, email: user.email };
     });
+  }
+
+  private async assertExistingAccountConsent(
+    user: { email: string; passwordHash: string },
+    actorEmail: string | null | undefined,
+    proof: string | undefined,
+  ): Promise<void> {
+    const sessionMatches = Boolean(
+      actorEmail && actorEmail.toLowerCase() === user.email.toLowerCase(),
+    );
+    if (sessionMatches) return;
+    const valid = proof ? await this.passwords.verify(user.passwordHash, proof) : false;
+    if (!valid) throw new UnauthorizedException(CONFIRM_ACCOUNT);
   }
 
   private async findPending(token: string): Promise<PendingInvitation | null> {

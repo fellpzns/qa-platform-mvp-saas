@@ -46,6 +46,20 @@ function harness() {
 }
 
 describe('MembersService owner boundary', () => {
+  const previousNode = process.env.NODE_ENV;
+  const previousFlag = process.env.EXPOSE_INVITE_TOKEN_FOR_DEV;
+
+  beforeEach(() => {
+    process.env.NODE_ENV = 'test';
+    process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = 'true';
+  });
+
+  afterEach(() => {
+    process.env.NODE_ENV = previousNode;
+    if (previousFlag === undefined) delete process.env.EXPOSE_INVITE_TOKEN_FOR_DEV;
+    else process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = previousFlag;
+  });
+
   it('stores only the invite token hash and returns the same shape for new and existing emails', async () => {
     const created = harness();
     created.tx.user.findUnique.mockResolvedValue(null);
@@ -70,9 +84,35 @@ describe('MembersService owner boundary', () => {
       | { data: { tokenHash: string } }
       | undefined;
     expect(createCall).toBeDefined();
-    expect(createCall?.data.tokenHash).toBe(sha256(fresh.inviteToken));
-    expect(createCall?.data.tokenHash).not.toBe(fresh.inviteToken);
-    expect(JSON.stringify(createCall)).not.toContain(fresh.inviteToken);
+    expect(fresh.inviteToken).toEqual(expect.any(String));
+    const inviteToken = fresh.inviteToken ?? '';
+    expect(createCall?.data.tokenHash).toBe(sha256(inviteToken));
+    expect(createCall?.data.tokenHash).not.toBe(inviteToken);
+    expect(JSON.stringify(createCall)).not.toContain(inviteToken);
+  });
+
+  it('omits inviteToken in production and unless the dev flag is exactly true', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = 'true';
+    const production = harness();
+    production.tx.user.findUnique.mockResolvedValue(null);
+    const hidden = await production.service.invite(TENANT, ACTOR, 'ADMIN', {
+      email: 'hidden@test.dev',
+      name: 'Hidden',
+    });
+    expect(hidden).not.toHaveProperty('inviteToken');
+
+    process.env.NODE_ENV = 'test';
+    delete process.env.EXPOSE_INVITE_TOKEN_FOR_DEV;
+    const disabled = harness();
+    disabled.tx.user.findUnique.mockResolvedValue(null);
+    const off = await disabled.service.invite(TENANT, ACTOR, 'ADMIN', {
+      email: 'off@test.dev',
+      name: 'Off',
+    });
+    expect(off).not.toHaveProperty('inviteToken');
+    expect(Object.keys(hidden).sort()).toEqual(Object.keys(off).sort());
+    expect(Object.keys(off)).not.toContain('inviteToken');
   });
 
   it('rejects an admin inviting someone as owner', async () => {

@@ -6,9 +6,17 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -38,6 +46,7 @@ jobs:
       DATABASE_URL_ADMIN: postgresql://postgres:postgres@localhost:5432/qa_platform
       WEB_ORIGIN: http://127.0.0.1:3000
       COOKIE_SECURE: "false"
+      EXPOSE_INVITE_TOKEN_FOR_DEV: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

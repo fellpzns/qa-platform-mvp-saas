@@ -6,6 +6,7 @@ import request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/configure-app';
 import { LoginRateLimiter } from '../../src/auth/login-rate-limiter';
+import { InvitationRateLimiter } from '../../src/invitations/invitation-rate-limiter';
 import { PasswordService } from '../../src/auth/password.service';
 import { MembersService } from '../../src/members/members.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -29,6 +30,7 @@ describe('auth, RLS and RBAC', () => {
   let server: ReturnType<INestApplication['getHttpServer']>;
   let admin: PrismaClient;
   let limiter: LoginRateLimiter;
+  let inviteLimiter: InvitationRateLimiter;
 
   beforeAll(async () => {
     execSync('pnpm exec prisma migrate deploy', {
@@ -43,6 +45,7 @@ describe('auth, RLS and RBAC', () => {
     server = app.getHttpServer();
     admin = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL_ADMIN });
     limiter = app.get(LoginRateLimiter);
+    inviteLimiter = app.get(InvitationRateLimiter);
   });
 
   beforeEach(async () => {
@@ -74,6 +77,8 @@ describe('auth, RLS and RBAC', () => {
     `);
     limiter.configure(100, 60_000);
     limiter.reset();
+    inviteLimiter.configure(100, 60_000);
+    inviteLimiter.reset();
   });
 
   afterAll(async () => {
@@ -452,7 +457,7 @@ describe('auth, RLS and RBAC', () => {
 
     const preview = await request(server).get(`/auth/invitations/${fresh.body.inviteToken}`);
     expect(preview.status).toBe(200);
-    expect(preview.body.passwordRequired).toBe(true);
+    expect(preview.body).not.toHaveProperty('passwordRequired');
     expect(preview.body.email).toBe('fresh-person@test.dev');
     const missingPassword = await request(server)
       .post('/auth/invitations/accept')
@@ -461,9 +466,14 @@ describe('auth, RLS and RBAC', () => {
 
     const passwordBefore = (await admin.user.findUnique({ where: { id: data.outsider.id } }))!
       .passwordHash;
-    const linked = await request(server).post('/auth/invitations/accept').send({
+    const wrongPassword = await request(server).post('/auth/invitations/accept').send({
       token: existing.body.inviteToken,
       password: 'DifferentPassword1!',
+    });
+    expect(wrongPassword.status).toBe(401);
+    const linked = await request(server).post('/auth/invitations/accept').send({
+      token: existing.body.inviteToken,
+      currentPassword: PASSWORD,
     });
     expect(linked.status).toBe(200);
     const passwordAfter = (await admin.user.findUnique({ where: { id: data.outsider.id } }))!
@@ -507,6 +517,117 @@ describe('auth, RLS and RBAC', () => {
     expect(rejected.status).toBe(400);
     expect(unknown.status).toBe(400);
     expect(rejected.body.message).toBe(unknown.body.message);
+  });
+
+  it('does not attach an existing account without that password or a matching session', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const invited = await request(server)
+      .post('/members/invite')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ email: data.outsider.email, name: 'Outsider' });
+    expect(invited.status).toBe(201);
+
+    const silent = await request(server)
+      .post('/auth/invitations/accept')
+      .send({ token: invited.body.inviteToken });
+    const wrong = await request(server)
+      .post('/auth/invitations/accept')
+      .send({ token: invited.body.inviteToken, currentPassword: 'not-the-password' });
+    expect(silent.status).toBe(401);
+    expect(wrong.status).toBe(401);
+    expect(
+      await admin.tenantMembership.findUnique({
+        where: { tenantId_userId: { tenantId: data.acme.id, userId: data.outsider.id } },
+      }),
+    ).toBeNull();
+
+    const outsider = await login(data.outsider.email);
+    const accepted = await request(server)
+      .post('/auth/invitations/accept')
+      .set('Cookie', outsider.cookie)
+      .set('X-CSRF-Token', outsider.csrf)
+      .send({ token: invited.body.inviteToken });
+    expect(accepted.status).toBe(200);
+    expect(
+      await admin.tenantMembership.findUnique({
+        where: { tenantId_userId: { tenantId: data.acme.id, userId: data.outsider.id } },
+      }),
+    ).toMatchObject({ role: 'MEMBER' });
+  });
+
+  it('omits inviteToken in production and when the dev flag is not true', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const previousNode = process.env.NODE_ENV;
+    const previousFlag = process.env.EXPOSE_INVITE_TOKEN_FOR_DEV;
+    const invite = (email: string) =>
+      request(server)
+        .post('/members/invite')
+        .set('Cookie', owner.cookie)
+        .set('X-CSRF-Token', owner.csrf)
+        .send({ email, name: 'Pessoa' });
+    try {
+      process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = 'false';
+      const off = await invite('flag-off@test.dev');
+      expect(off.status).toBe(201);
+      expect(off.body).not.toHaveProperty('inviteToken');
+
+      process.env.NODE_ENV = 'production';
+      process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = 'true';
+      const production = await invite('flag-prod@test.dev');
+      expect(production.status).toBe(201);
+      expect(production.body).not.toHaveProperty('inviteToken');
+      expect(Object.keys(off.body).sort()).toEqual(Object.keys(production.body).sort());
+    } finally {
+      process.env.NODE_ENV = previousNode;
+      if (previousFlag === undefined) delete process.env.EXPOSE_INVITE_TOKEN_FOR_DEV;
+      else process.env.EXPOSE_INVITE_TOKEN_FOR_DEV = previousFlag;
+    }
+  });
+
+  it('accepts one concurrent replay of the same invite token', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const email = 'race-person@test.dev';
+    const invited = await request(server)
+      .post('/members/invite')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ email, name: 'Race' });
+    expect(invited.status).toBe(201);
+    const accept = () =>
+      request(server)
+        .post('/auth/invitations/accept')
+        .send({ token: invited.body.inviteToken, password: PASSWORD });
+    const [first, second] = await Promise.all([accept(), accept()]);
+    expect([first.status, second.status].sort()).toEqual([200, 400]);
+    expect(await admin.user.count({ where: { email } })).toBe(1);
+    const user = await admin.user.findUnique({ where: { email } });
+    expect(
+      await admin.tenantMembership.count({
+        where: { tenantId: data.acme.id, userId: user!.id },
+      }),
+    ).toBe(1);
+  });
+
+  it('rate limits invitation preview and accept', async () => {
+    const data = await fixture();
+    const owner = await login(data.owner.email);
+    const invited = await request(server)
+      .post('/members/invite')
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ email: 'limited@test.dev', name: 'Limited' });
+    inviteLimiter.configure(2, 60_000);
+    inviteLimiter.reset();
+    const token = invited.body.inviteToken as string;
+    expect((await request(server).get(`/auth/invitations/${token}`)).status).toBe(200);
+    expect((await request(server).post('/auth/invitations/accept').send({ token })).status).toBe(400);
+    const blocked = await request(server).get(`/auth/invitations/${token}`);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers['retry-after']).toBeTruthy();
   });
 
   it('rejects login and an existing session after the user is deactivated', async () => {

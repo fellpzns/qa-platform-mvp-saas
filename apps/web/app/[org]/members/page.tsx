@@ -213,6 +213,7 @@ function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [invitePath, setInvitePath] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -221,11 +222,12 @@ function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     setPending(true);
     setError(null);
     try {
-      const result = await api<{ inviteToken: string }>('/members/invite', {
+      const result = await api<{ inviteToken?: string }>('/members/invite', {
         method: 'POST',
         body: JSON.stringify({ email, name }),
       });
-      setInvitePath(`/invitations/${result.inviteToken}`);
+      setSent(true);
+      setInvitePath(result.inviteToken ? `/invitations/${result.inviteToken}` : null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Não foi possível convidar');
     } finally {
@@ -241,16 +243,24 @@ function InviteModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
           O convite entra como Member, sem projetos. A pessoa define a própria senha ou vincula a conta existente.
         </p>
         {error ? <p className="mt-3 text-sm text-fail">{error}</p> : null}
-        {invitePath ? (
+        {sent ? (
           <div className="mt-4">
-            <p className="text-sm">Envie este link. Ele vale uma vez e não contém senha:</p>
-            <a
-              data-testid="invite-link"
-              href={invitePath}
-              className="mt-2 block break-all font-mono text-sm text-brand"
-            >
-              {invitePath}
-            </a>
+            {invitePath ? (
+              <>
+                <p className="text-sm">Envie este link. Ele vale uma vez e não contém senha:</p>
+                <a
+                  data-testid="invite-link"
+                  href={invitePath}
+                  className="mt-2 block break-all font-mono text-sm text-brand"
+                >
+                  {invitePath}
+                </a>
+              </>
+            ) : (
+              <p data-testid="invite-sent" className="text-sm">
+                Convite registrado. O link com o token não é exibido neste ambiente.
+              </p>
+            )}
             <button
               type="button"
               onClick={() => void onCreated()}

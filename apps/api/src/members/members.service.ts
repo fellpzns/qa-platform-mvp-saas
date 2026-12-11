@@ -19,8 +19,14 @@ export type InviteResult = {
   email: string;
   role: TenantRole;
   expiresAt: Date;
-  inviteToken: string;
+  inviteToken?: string;
 };
+
+/** Raw invite tokens stay out of production responses, even if the dev flag is set. */
+export function shouldExposeInviteToken(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NODE_ENV === 'production') return false;
+  return env.EXPOSE_INVITE_TOKEN_FOR_DEV === 'true';
+}
 
 @Injectable()
 export class MembersService {
@@ -106,7 +112,9 @@ export class MembersService {
         payload: { email: input.email, role },
       });
 
-      return { email: input.email, role, expiresAt, inviteToken };
+      const result: InviteResult = { email: input.email, role, expiresAt };
+      if (shouldExposeInviteToken()) result.inviteToken = inviteToken;
+      return result;
     });
   }
 

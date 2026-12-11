@@ -8,6 +8,11 @@ export const acceptInvitationSchema = z.object({
     .min(8, 'A senha precisa ter pelo menos 8 caracteres')
     .max(200)
     .optional(),
+  currentPassword: z
+    .string()
+    .min(8, 'A senha precisa ter pelo menos 8 caracteres')
+    .max(200)
+    .optional(),
 });
 
 export type AcceptInvitationInput = z.infer<typeof acceptInvitationSchema>;
