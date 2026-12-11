@@ -57,6 +57,6 @@ export const TENANT_SCOPED_TABLES = [
   'audit_logs',
 ] as const;
 
-export const GLOBAL_TABLES = ['users', 'tenants'] as const;
+export const GLOBAL_TABLES = ['users', 'tenants', 'sessions'] as const;
 
 export const IMMUTABLE_TABLES = ['audit_logs', 'test_case_versions'] as const;

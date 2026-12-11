@@ -2,7 +2,7 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  setupFiles: ['reflect-metadata'],
+  setupFiles: ['<rootDir>/test/env.ts', 'reflect-metadata'],
   rootDir: '..',
   testRegex: '.*\\.integration\\.spec\\.ts$',
   testTimeout: 60000,

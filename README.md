@@ -23,6 +23,21 @@ pnpm db:seed
 
 `db_migrator` owns the schema and runs migrations. `db_app` is `NOINHERIT LOGIN NOBYPASSRLS` and is the runtime role. Tenant-scoped tables force row-level security. `audit_logs` and `test_case_versions` reject `UPDATE` and `DELETE`.
 
+Sessions live in `sessions`. The cookie stores an opaque token; the database stores only its SHA-256. Passwords use argon2id. Open http://localhost:3000/login after seeding.
+
+## Demo credentials
+
+Password for every seeded user: `Password123!`
+
+| Email | Organization | Role |
+| --- | --- | --- |
+| `alice@acme.test` | Acme and Globex | Owner on Acme, Admin on Globex |
+| `bob@acme.test` | Acme | Member with no projects |
+| `carol@globex.test` | Globex | Owner |
+| `ada@acme.test` | Acme | Owner |
+| `grace@acme.test` | Acme | Member on project `WEB` |
+| `bob@globex.test` | Globex | Owner |
+
 ## Checks
 
 ```bash

@@ -22,3 +22,19 @@ export async function withTenantContext<T>(
     return fn(tx);
   }, TRANSACTION_OPTIONS);
 }
+
+/**
+ * Lets a user read their own tenant_memberships rows across organizations.
+ * The extra SELECT policy stays fail-closed unless app.current_user_id is set.
+ */
+export async function withUserContext<T>(
+  prisma: PrismaClient,
+  userId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  const parsed = tenantIdSchema.parse(userId);
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.current_user_id', ${parsed}, true)`;
+    return fn(tx);
+  }, TRANSACTION_OPTIONS);
+}
