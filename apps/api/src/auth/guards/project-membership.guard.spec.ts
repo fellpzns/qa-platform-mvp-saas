@@ -35,6 +35,18 @@ describe('ProjectMembershipGuard', () => {
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue('QA_LEAD');
   });
 
+  it('fails closed when a project route omits the required role', async () => {
+    (reflector.getAllAndOverride as jest.Mock).mockReturnValueOnce(undefined);
+    await expect(guard.canActivate(context({ ...req }))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.withTenantContext).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when a project role is declared without a project id', async () => {
+    await expect(
+      guard.canActivate(context({ ...req, params: {} })),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('skips routes that are not bound to a project', async () => {
     (reflector.getAllAndOverride as jest.Mock).mockReturnValueOnce(undefined);
     await expect(guard.canActivate(context({ params: {} }))).resolves.toBe(true);

@@ -1,22 +1,37 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, ProjectRole, TenantRole } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
-import { isUuid, randomToken } from '../common/crypto';
-import { PasswordService } from '../auth/password.service';
+import { isUuid, randomToken, sha256 } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import type { InviteMemberInput } from './schemas';
 
 const LAST_OWNER = 'Não é possível remover ou rebaixar o último owner da organização';
+const OWNER_ONLY = 'Apenas um owner pode gerenciar o papel de owner';
+const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type InviteResult = {
+  email: string;
+  role: TenantRole;
+  expiresAt: Date;
+  inviteToken?: string;
+};
+
+/** Raw invite tokens stay out of production responses, even if the dev flag is set. */
+export function shouldExposeInviteToken(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NODE_ENV === 'production') return false;
+  return env.EXPOSE_INVITE_TOKEN_FOR_DEV === 'true';
+}
 
 @Injectable()
 export class MembersService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly passwords: PasswordService,
     private readonly audit: AuditService,
   ) {}
 
@@ -52,60 +67,72 @@ export class MembersService {
   async invite(
     tenantId: string,
     actorUserId: string,
-    input: { email: string; name?: string; role?: TenantRole },
-  ) {
+    actorRole: TenantRole,
+    input: InviteMemberInput,
+  ): Promise<InviteResult> {
     const role = input.role ?? 'MEMBER';
-    const existingUser = await this.prisma.user.findUnique({ where: { email: input.email } });
-    const temporaryPassword = existingUser ? null : randomToken().slice(0, 16);
-    const passwordHash = temporaryPassword ? await this.passwords.hash(temporaryPassword) : null;
+    this.assertCanManageOwner(actorRole, role);
+    const inviteToken = randomToken();
+    const tokenHash = sha256(inviteToken);
+    const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
 
     return this.prisma.withTenantContext(tenantId, async (tx) => {
-      let user = existingUser;
-      let created = false;
-      if (!user) {
-        user = await tx.user.create({
-          data: {
-            email: input.email,
-            name: input.name?.trim() || input.email,
-            passwordHash: passwordHash!,
-          },
+      const existingUser = await tx.user.findUnique({ where: { email: input.email } });
+      if (existingUser) {
+        const already = await tx.tenantMembership.findUnique({
+          where: { tenantId_userId: { tenantId, userId: existingUser.id } },
         });
-        created = true;
+        if (already) throw new ConflictException('Este usuário já é membro desta organização');
       }
 
-      const already = await tx.tenantMembership.findUnique({
-        where: { tenantId_userId: { tenantId, userId: user.id } },
+      await tx.tenantInvitation.updateMany({
+        where: { tenantId, email: input.email, acceptedAt: null, revokedAt: null },
+        data: { revokedAt: new Date() },
       });
-      if (already) throw new ConflictException('Este usuário já é membro desta organização');
-
-      await tx.tenantMembership.create({
-        data: { userId: user.id, tenantId, role },
+      const invitation = await tx.tenantInvitation.create({
+        data: {
+          tenantId,
+          email: input.email,
+          name: input.name?.trim() || null,
+          role,
+          tokenHash,
+          projectAssignments: input.projects
+            ? (input.projects as Prisma.InputJsonValue)
+            : Prisma.DbNull,
+          expiresAt,
+          invitedById: actorUserId,
+        },
       });
       await this.audit.write(tx, {
         tenantId,
         actorUserId,
         action: 'member.invited',
-        resourceType: 'user',
-        resourceId: user.id,
-        payload: { email: user.email, role, created },
+        resourceType: 'tenant_invitation',
+        resourceId: invitation.id,
+        payload: { email: input.email, role },
       });
 
-      return {
-        user: { id: user.id, email: user.email, name: user.name },
-        role,
-        created,
-        temporaryPassword,
-      };
+      const result: InviteResult = { email: input.email, role, expiresAt };
+      if (shouldExposeInviteToken()) result.inviteToken = inviteToken;
+      return result;
     });
   }
 
-  async updateRole(tenantId: string, actorUserId: string, userId: string, role: TenantRole) {
+  async updateRole(
+    tenantId: string,
+    actorUserId: string,
+    actorRole: TenantRole,
+    userId: string,
+    role: TenantRole,
+  ) {
     this.assertUuid(userId, 'Membro não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
         where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
+      this.assertCanManageOwner(actorRole, membership.role);
+      this.assertCanManageOwner(actorRole, role);
       if (membership.role === 'OWNER' && role !== 'OWNER') {
         await this.assertNotLastOwner(tx, tenantId);
       }
@@ -128,6 +155,7 @@ export class MembersService {
   async assignProject(
     tenantId: string,
     actorUserId: string,
+    actorRole: TenantRole,
     userId: string,
     projectId: string,
     role: ProjectRole,
@@ -139,6 +167,7 @@ export class MembersService {
         where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
+      this.assertCanManageOwner(actorRole, membership.role);
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
 
@@ -168,10 +197,21 @@ export class MembersService {
     });
   }
 
-  async revokeProject(tenantId: string, actorUserId: string, userId: string, projectId: string) {
+  async revokeProject(
+    tenantId: string,
+    actorUserId: string,
+    actorRole: TenantRole,
+    userId: string,
+    projectId: string,
+  ) {
     this.assertUuid(userId, 'Membro não encontrado');
     this.assertUuid(projectId, 'Projeto não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
+      const membership = await tx.tenantMembership.findUnique({
+        where: { tenantId_userId: { tenantId, userId } },
+      });
+      if (!membership) throw new NotFoundException('Membro não encontrado');
+      this.assertCanManageOwner(actorRole, membership.role);
       const project = await tx.project.findUnique({ where: { id: projectId } });
       if (!project) throw new NotFoundException('Projeto não encontrado');
       const link = await tx.projectMembership.findUnique({
@@ -191,13 +231,14 @@ export class MembersService {
     });
   }
 
-  async remove(tenantId: string, actorUserId: string, userId: string) {
+  async remove(tenantId: string, actorUserId: string, actorRole: TenantRole, userId: string) {
     this.assertUuid(userId, 'Membro não encontrado');
     return this.prisma.withTenantContext(tenantId, async (tx) => {
       const membership = await tx.tenantMembership.findUnique({
         where: { tenantId_userId: { tenantId, userId } },
       });
       if (!membership) throw new NotFoundException('Membro não encontrado');
+      this.assertCanManageOwner(actorRole, membership.role);
       if (membership.role === 'OWNER') await this.assertNotLastOwner(tx, tenantId);
       await tx.projectMembership.deleteMany({ where: { userId, tenantId } });
       await tx.tenantMembership.delete({
@@ -215,11 +256,21 @@ export class MembersService {
     });
   }
 
+  private assertCanManageOwner(actorRole: TenantRole, role: TenantRole): void {
+    if (role === 'OWNER' && actorRole !== 'OWNER') {
+      throw new ForbiddenException(OWNER_ONLY);
+    }
+  }
+
   private async assertNotLastOwner(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
-    const owners = await tx.tenantMembership.count({
-      where: { tenantId, role: 'OWNER' },
-    });
-    if (owners <= 1) throw new BadRequestException(LAST_OWNER);
+    const owners = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id
+      FROM tenant_memberships
+      WHERE tenant_id = ${tenantId}::uuid
+        AND role::text = 'OWNER'
+      FOR UPDATE
+    `;
+    if (owners.length <= 1) throw new BadRequestException(LAST_OWNER);
   }
 
   private assertUuid(value: string, message: string): void {

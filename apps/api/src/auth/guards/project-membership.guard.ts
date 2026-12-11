@@ -26,9 +26,13 @@ export class ProjectMembershipGuard implements CanActivate {
       context.getClass(),
     ]);
     const request = context.switchToHttp().getRequest<Request>();
-    const rawId = request.params.projectId;
+    const rawId = request.params?.projectId;
     const projectId = Array.isArray(rawId) ? rawId[0] : rawId;
-    if (!required || typeof projectId !== 'string') return true;
+    const hasProjectParam = typeof projectId === 'string' && projectId.length > 0;
+    if (!required && !hasProjectParam) return true;
+    if (!required || !hasProjectParam) {
+      throw new ForbiddenException('Rota de projeto sem papel exigido');
+    }
 
     const user = request.user;
     const tenantId = request.activeTenantId;

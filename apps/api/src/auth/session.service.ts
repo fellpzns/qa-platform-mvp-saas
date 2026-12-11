@@ -52,6 +52,7 @@ export class SessionService {
     if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) {
       return null;
     }
+    if (!session.user.isActive) return null;
     return session;
   }
 

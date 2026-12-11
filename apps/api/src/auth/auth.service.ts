@@ -46,7 +46,7 @@ export class AuthService implements OnModuleInit {
     const valid = user
       ? await this.passwords.verify(user.passwordHash, password)
       : await this.passwords.verify(this.dummyHash, password).then(() => false);
-    if (!user || !valid) {
+    if (!user || !valid || !user.isActive) {
       throw new UnauthorizedException(INVALID_LOGIN);
     }
 

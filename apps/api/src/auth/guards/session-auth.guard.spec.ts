@@ -1,4 +1,5 @@
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { SessionAuthGuard } from './session-auth.guard';
 import { SessionService } from '../session.service';
 
@@ -6,13 +7,27 @@ function context(cookies: Record<string, string> = {}): { ctx: ExecutionContext;
   const req: Record<string, unknown> = { cookies };
   const ctx = {
     switchToHttp: () => ({ getRequest: () => req }),
+    getHandler: () => function handler() {},
+    getClass: () => class Sample {},
   } as unknown as ExecutionContext;
   return { ctx, req };
 }
 
 describe('SessionAuthGuard', () => {
+  const reflector = { getAllAndOverride: jest.fn() } as unknown as Reflector;
   const sessions = { findValid: jest.fn() } as unknown as SessionService;
-  const guard = new SessionAuthGuard(sessions);
+  const guard = new SessionAuthGuard(reflector, sessions);
+
+  beforeEach(() => {
+    (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
+  });
+
+  it('allows a route marked public without a session', async () => {
+    (reflector.getAllAndOverride as jest.Mock).mockReturnValueOnce(true);
+    const { ctx } = context();
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(sessions.findValid).not.toHaveBeenCalled();
+  });
 
   it('rejects a request without a session cookie', async () => {
     const { ctx } = context();

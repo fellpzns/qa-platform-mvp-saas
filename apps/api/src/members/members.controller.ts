@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -11,8 +12,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBody, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { TenantRole } from '@prisma/client';
 import type { Request } from 'express';
-import { RequireTenantRole } from '../auth/decorators';
+import { RequireProjectRole, RequireTenantRole } from '../auth/decorators';
+import { ProjectMembershipGuard } from '../auth/guards/project-membership.guard';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard';
 import { TenantMembershipGuard } from '../auth/guards/tenant-membership.guard';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -29,7 +32,7 @@ import {
 @ApiTags('members')
 @ApiCookieAuth('session')
 @Controller('members')
-@UseGuards(SessionAuthGuard, TenantMembershipGuard)
+@UseGuards(SessionAuthGuard, TenantMembershipGuard, ProjectMembershipGuard)
 @RequireTenantRole('ADMIN')
 export class MembersController {
   constructor(private readonly members: MembersService) {}
@@ -42,7 +45,7 @@ export class MembersController {
   }
 
   @Post('invite')
-  @ApiOperation({ summary: 'Convida um usuário existente ou cria um novo membro' })
+  @ApiOperation({ summary: 'Cria um convite por token, sem senha temporária' })
   @ApiBody({
     schema: {
       type: 'object',
@@ -58,7 +61,7 @@ export class MembersController {
     @Req() req: Request,
     @Body(new ZodValidationPipe(inviteMemberSchema)) body: InviteMemberInput,
   ) {
-    return this.members.invite(req.activeTenantId!, req.user!.id, body);
+    return this.members.invite(req.activeTenantId!, req.user!.id, this.actorRole(req), body);
   }
 
   @Patch(':userId/role')
@@ -75,10 +78,17 @@ export class MembersController {
     @Param('userId') userId: string,
     @Body(new ZodValidationPipe(updateMemberRoleSchema)) body: UpdateMemberRoleInput,
   ) {
-    return this.members.updateRole(req.activeTenantId!, req.user!.id, userId, body.role);
+    return this.members.updateRole(
+      req.activeTenantId!,
+      req.user!.id,
+      this.actorRole(req),
+      userId,
+      body.role,
+    );
   }
 
   @Put(':userId/projects/:projectId')
+  @RequireProjectRole('VIEWER')
   @ApiOperation({ summary: 'Concede ou atualiza o papel do membro em um projeto' })
   @ApiBody({
     schema: {
@@ -96,6 +106,7 @@ export class MembersController {
     return this.members.assignProject(
       req.activeTenantId!,
       req.user!.id,
+      this.actorRole(req),
       userId,
       projectId,
       body.role,
@@ -103,18 +114,30 @@ export class MembersController {
   }
 
   @Delete(':userId/projects/:projectId')
+  @RequireProjectRole('VIEWER')
   @ApiOperation({ summary: 'Revoga o acesso do membro a um projeto' })
   revokeProject(
     @Req() req: Request,
     @Param('userId') userId: string,
     @Param('projectId') projectId: string,
   ) {
-    return this.members.revokeProject(req.activeTenantId!, req.user!.id, userId, projectId);
+    return this.members.revokeProject(
+      req.activeTenantId!,
+      req.user!.id,
+      this.actorRole(req),
+      userId,
+      projectId,
+    );
   }
 
   @Delete(':userId')
   @ApiOperation({ summary: 'Remove o membro da organização e seus acessos de projeto' })
   remove(@Req() req: Request, @Param('userId') userId: string) {
-    return this.members.remove(req.activeTenantId!, req.user!.id, userId);
+    return this.members.remove(req.activeTenantId!, req.user!.id, this.actorRole(req), userId);
+  }
+
+  private actorRole(req: Request): TenantRole {
+    if (!req.tenantRole) throw new ForbiddenException('Permissão insuficiente');
+    return req.tenantRole;
   }
 }

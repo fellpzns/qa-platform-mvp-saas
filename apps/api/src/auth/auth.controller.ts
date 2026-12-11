@@ -25,6 +25,7 @@ import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { attachAuthCookies, clearAuthCookies, csrfCookieOptions } from '../common/cookies';
 import { AuthService } from './auth.service';
 import { LoginRateLimiter } from './login-rate-limiter';
+import { Public } from './decorators';
 import { SessionAuthGuard } from './guards/session-auth.guard';
 import { loginSchema, ssoStatusSchema, switchTenantSchema } from './schemas';
 import type { LoginInput, SwitchTenantInput } from './schemas';
@@ -37,6 +38,7 @@ export class AuthController {
     private readonly limiter: LoginRateLimiter,
   ) {}
 
+  @Public()
   @Post('login')
   @HttpCode(200)
   @ApiOperation({ summary: 'Autentica com e-mail e senha e abre uma sessão' })
@@ -131,6 +133,7 @@ export class AuthController {
     return { csrfToken: req.csrfToken };
   }
 
+  @Public()
   @Get('sso/status')
   @ApiOperation({ summary: 'Consulta se um domínio tem SSO configurado (stub)' })
   @ApiQuery({ name: 'domain', required: true, example: 'acme.test' })
