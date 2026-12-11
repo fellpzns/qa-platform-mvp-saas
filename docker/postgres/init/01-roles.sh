@@ -1,0 +1,36 @@
+#!/bin/sh
+# Creates the migration owner and the fail-closed application role.
+# db_migrator owns the schema and is the only role that runs Prisma migrations.
+# db_app is NOINHERIT LOGIN NOBYPASSRLS and receives DML grants from the migration.
+set -eu
+
+MIG_PW="${DB_MIGRATOR_PASSWORD:-migrator_password}"
+APP_PW="${DB_APP_PASSWORD:-app_password}"
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+DO \$\$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'db_migrator') THEN
+    CREATE ROLE db_migrator WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${MIG_PW}';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'db_app') THEN
+    CREATE ROLE db_app WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${APP_PW}';
+  END IF;
+END
+\$\$;
+
+ALTER ROLE db_migrator WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${MIG_PW}';
+ALTER ROLE db_app WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${APP_PW}';
+
+GRANT CONNECT ON DATABASE ${POSTGRES_DB} TO db_migrator, db_app;
+
+ALTER SCHEMA public OWNER TO db_migrator;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO db_app;
+GRANT CREATE, USAGE ON SCHEMA public TO db_migrator;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE db_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO db_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE db_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO db_app;
+SQL
