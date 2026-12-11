@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   DEFAULT_EVIDENCE_RETENTION_DAYS,
@@ -263,8 +264,14 @@ async function buildGraph(tenantId: string, userId: string, label: string): Prom
 }
 
 beforeAll(async () => {
+  execSync('pnpm exec prisma migrate deploy', {
+    cwd: process.cwd(),
+    env: { ...process.env, DATABASE_URL: process.env.DATABASE_MIGRATOR_URL },
+    stdio: 'inherit',
+  });
   await admin.$executeRawUnsafe(`
     TRUNCATE TABLE
+      "tenant_invitations",
       "audit_logs",
       "external_links",
       "evidence_artifacts",
@@ -427,15 +434,15 @@ describe('database roles and fail-closed policies', () => {
     const joined = normalizeSql(constraints.map((row) => row.def).join('\n'));
     const snippets = [
       'foreign key (tenant_id, project_id) references projects(tenant_id, id)',
-      'foreign key (tenant_id, parent_id) references suites(tenant_id, id)',
-      'foreign key (tenant_id, suite_id) references suites(tenant_id, id)',
+      'foreign key (tenant_id, project_id, parent_id) references suites(tenant_id, project_id, id)',
+      'foreign key (tenant_id, project_id, suite_id) references suites(tenant_id, project_id, id)',
       'foreign key (tenant_id, current_version_id) references test_case_versions(tenant_id, id)',
       'foreign key (tenant_id, test_case_id) references test_cases(tenant_id, id)',
       'foreign key (tenant_id, test_case_version_id) references test_case_versions(tenant_id, id)',
       'foreign key (tenant_id, test_run_id) references test_runs(tenant_id, id)',
       'foreign key (tenant_id, test_run_case_id) references test_run_cases(tenant_id, id)',
-      'foreign key (tenant_id, sprint_id) references sprints(tenant_id, id)',
-      'foreign key (tenant_id, environment_id) references environments(tenant_id, id)',
+      'foreign key (tenant_id, project_id, sprint_id) references sprints(tenant_id, project_id, id)',
+      'foreign key (tenant_id, project_id, environment_id) references environments(tenant_id, project_id, id)',
       'foreign key (tenant_id, ci_ingestion_id) references ci_ingestions(tenant_id, id)',
       'foreign key (tenant_id, test_result_id) references test_results(tenant_id, id)',
       'foreign key (tenant_id, resolved_test_case_id) references test_cases(tenant_id, id)',
@@ -444,6 +451,27 @@ describe('database roles and fail-closed policies', () => {
     for (const snippet of snippets) {
       expect(joined).toContain(snippet);
     }
+    expect(joined).not.toContain('foreign key (tenant_id, parent_id) references suites(tenant_id, id)');
+    for (const column of [
+      'parent_id',
+      'suite_id',
+      'sprint_id',
+      'environment_id',
+      'test_run_id',
+      'resolved_test_case_id',
+      'actor_token_id',
+    ]) {
+      expect(joined).toContain(`on delete set null (${column})`);
+    }
+
+    const uniques = await admin.$queryRaw<Array<{ def: string }>>`
+      SELECT pg_get_constraintdef(oid) AS def
+      FROM pg_constraint
+      WHERE contype = 'u'
+    `;
+    const uniqueJoined = normalizeSql(uniques.map((row) => row.def).join('\n'));
+    const projectScoped = uniqueJoined.split('unique (tenant_id, project_id, id)').length - 1;
+    expect(projectScoped).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -454,6 +482,7 @@ describe('fail-closed access', () => {
     expect(await app.testRun.findMany()).toEqual([]);
     expect(await app.testResult.findMany()).toEqual([]);
     expect(await app.auditLog.findMany()).toEqual([]);
+    expect(await app.tenantInvitation.findMany()).toEqual([]);
     expect(await app.user.findMany()).toHaveLength(2);
 
     await expect(
@@ -466,6 +495,19 @@ describe('fail-closed access', () => {
       INSERT INTO projects (id, tenant_id, code, name, updated_at)
       VALUES (gen_random_uuid(), ${graphA.tenantId}::uuid, 'RAW', 'Raw', NOW())
     `).rejects.toThrow(/row-level security/i);
+
+    await expect(
+      app.tenantInvitation.create({
+        data: {
+          tenantId: graphA.tenantId,
+          email: 'leak@isolation.test',
+          role: 'MEMBER',
+          tokenHash: sha256('leak-token'),
+          expiresAt: new Date(Date.now() + 60_000),
+          invitedById: graphA.userId,
+        },
+      }),
+    ).rejects.toThrow(/row-level security/i);
   });
 
   it('stays closed when the tenant GUC is an empty string', async () => {
@@ -666,6 +708,87 @@ describe('composite foreign keys', () => {
       ),
     ).rejects.toThrow(/foreign key constraint/i);
   });
+
+  it('rejects a suite, sprint, or environment reference from another project in the same tenant', async () => {
+    const codes = ['PX-SUITE', 'PX-CASE', 'PX-SPRINT', 'PX-ENV'];
+    try {
+      await expect(
+        withTenantContext(app, graphA.tenantId, async (tx) => {
+          const other = await tx.project.create({
+            data: { tenantId: graphA.tenantId, code: 'PX-SUITE', name: 'Other suite project' },
+          });
+          const foreign = await tx.suite.create({
+            data: { tenantId: graphA.tenantId, projectId: other.id, name: 'Foreign root' },
+          });
+          await tx.suite.update({
+            where: { id: graphA.childSuiteId },
+            data: { parentId: foreign.id },
+          });
+        }),
+      ).rejects.toThrow(/foreign key constraint/i);
+
+      await expect(
+        withTenantContext(app, graphA.tenantId, async (tx) => {
+          const other = await tx.project.create({
+            data: { tenantId: graphA.tenantId, code: 'PX-CASE', name: 'Other case project' },
+          });
+          const foreign = await tx.suite.create({
+            data: { tenantId: graphA.tenantId, projectId: other.id, name: 'Foreign case suite' },
+          });
+          await tx.testCase.update({
+            where: { id: graphA.testCaseId },
+            data: { suiteId: foreign.id },
+          });
+        }),
+      ).rejects.toThrow(/foreign key constraint/i);
+
+      await expect(
+        withTenantContext(app, graphA.tenantId, async (tx) => {
+          const other = await tx.project.create({
+            data: { tenantId: graphA.tenantId, code: 'PX-SPRINT', name: 'Other sprint project' },
+          });
+          const sprint = await tx.sprint.create({
+            data: {
+              tenantId: graphA.tenantId,
+              projectId: other.id,
+              name: 'Foreign sprint',
+              startDate: new Date('2026-12-01'),
+              endDate: new Date('2026-12-14'),
+            },
+          });
+          await tx.testRun.update({
+            where: { id: graphA.testRunId },
+            data: { sprintId: sprint.id },
+          });
+        }),
+      ).rejects.toThrow(/foreign key constraint/i);
+
+      await expect(
+        withTenantContext(app, graphA.tenantId, async (tx) => {
+          const other = await tx.project.create({
+            data: { tenantId: graphA.tenantId, code: 'PX-ENV', name: 'Other env project' },
+          });
+          const environment = await tx.environment.create({
+            data: {
+              tenantId: graphA.tenantId,
+              projectId: other.id,
+              slug: 'foreign',
+              name: 'Foreign',
+              baseUrl: 'https://foreign.example',
+            },
+          });
+          await tx.testRun.update({
+            where: { id: graphA.testRunId },
+            data: { environmentId: environment.id },
+          });
+        }),
+      ).rejects.toThrow(/foreign key constraint/i);
+    } finally {
+      await admin.project.deleteMany({
+        where: { tenantId: graphA.tenantId, code: { in: codes } },
+      });
+    }
+  });
 });
 
 describe('frozen test case versions', () => {
@@ -818,5 +941,29 @@ describe('pool safety of withTenantContext', () => {
       SELECT current_setting('app.current_tenant_id', true) AS tenant
     `;
     expect(after[0]?.tenant ?? '').toBe('');
+  });
+});
+
+describe('column-specific ON DELETE SET NULL', () => {
+  it('deletes a referenced parent without nulling tenant_id', async () => {
+    await withTenantContext(app, graphA.tenantId, async (tx) => {
+      await tx.environment.delete({ where: { id: graphA.environmentId } });
+      const withoutEnvironment = await tx.testRun.findUnique({ where: { id: graphA.testRunId } });
+      expect(withoutEnvironment?.environmentId).toBeNull();
+      expect(withoutEnvironment?.tenantId).toBe(graphA.tenantId);
+      expect(withoutEnvironment?.projectId).toBe(graphA.projectId);
+      expect(withoutEnvironment?.sprintId).toBe(graphA.sprintId);
+
+      await tx.sprint.delete({ where: { id: graphA.sprintId } });
+      const withoutSprint = await tx.testRun.findUnique({ where: { id: graphA.testRunId } });
+      expect(withoutSprint?.sprintId).toBeNull();
+      expect(withoutSprint?.tenantId).toBe(graphA.tenantId);
+
+      await tx.suite.delete({ where: { id: graphA.suiteId } });
+      const child = await tx.suite.findUnique({ where: { id: graphA.childSuiteId } });
+      expect(child?.parentId).toBeNull();
+      expect(child?.tenantId).toBe(graphA.tenantId);
+      expect(child?.projectId).toBe(graphA.projectId);
+    });
   });
 });
