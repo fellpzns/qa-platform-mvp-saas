@@ -26,7 +26,18 @@ describe('shared schemas', () => {
       code: 'WEB',
       name: 'Checkout',
     });
+    expect(createProjectSchema.parse({ code: ' fsbc ', name: 'Fisban' }).code).toBe('FSBC');
+    expect(createProjectSchema.parse({ code: 'ab', name: 'Curto' }).code).toBe('AB');
+    expect(createProjectSchema.parse({ code: 'ABCDE12345', name: 'Limite' }).code).toBe(
+      'ABCDE12345',
+    );
     expect(createProjectSchema.safeParse({ code: '', name: 'Checkout' }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ code: 'A', name: 'Curto' }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ code: 'ABCDE123456', name: 'Longo' }).success).toBe(
+      false,
+    );
+    expect(createProjectSchema.safeParse({ code: 'FS-BC', name: 'Hífen' }).success).toBe(false);
+    expect(createProjectSchema.safeParse({ code: 'FS BC', name: 'Espaço' }).success).toBe(false);
   });
 
   it('validates worker job payloads and queue names', () => {

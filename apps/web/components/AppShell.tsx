@@ -1,13 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { markPendingOrg } from '@/lib/navigation';
-import type { AuthProfile } from '@/lib/types';
+import type { AuthProfile, ProjectItem } from '@/lib/types';
 import { RoleBadge } from './RoleBadge';
 import { ThemeToggle } from './ThemeToggle';
+
+function projectFromPath(pathname: string): { org: string; code: string } | null {
+  const match = pathname.match(/^\/([^/]+)\/p\/([^/]+)(?:\/|$)/);
+  if (!match?.[1] || !match[2]) return null;
+  return { org: decodeURIComponent(match[1]), code: decodeURIComponent(match[2]) };
+}
 
 export function AppShell({
   children,
@@ -19,9 +25,31 @@ export function AppShell({
   onProfile: (profile: AuthProfile | null) => void;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [switching, setSwitching] = useState(false);
+  const [project, setProject] = useState<ProjectItem | null>(null);
   const active = profile.activeTenant;
   const canManage = active?.role === 'OWNER' || active?.role === 'ADMIN';
+  const current = projectFromPath(pathname);
+  const inProject = Boolean(current && active && current.org === active.slug);
+
+  useEffect(() => {
+    if (!inProject || !current) {
+      setProject(null);
+      return;
+    }
+    let cancelled = false;
+    void api<ProjectItem>(`/projects/code/${encodeURIComponent(current.code)}`)
+      .then((next) => {
+        if (!cancelled) setProject(next);
+      })
+      .catch(() => {
+        if (!cancelled) setProject(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inProject, current?.org, current?.code, active?.id]);
 
   async function switchOrg(tenantId: string) {
     const target = profile.tenants.find((tenant) => tenant.id === tenantId);
@@ -51,6 +79,9 @@ export function AppShell({
     }
   }
 
+  const casesHref = current ? `/${current.org}/p/${current.code}/cases` : '#';
+  const settingsHref = current ? `/${current.org}/p/${current.code}/settings` : '#';
+
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <header className="fixed inset-x-0 top-0 z-30 flex h-12 items-center gap-4 border-b border-line bg-panel px-4">
@@ -61,7 +92,7 @@ export function AppShell({
         <select
           id="org-switcher"
           data-testid="org-switcher"
-          className="h-8 max-w-56 rounded border border-line bg-canvas px-2 text-sm"
+          className="h-8 max-w-56 rounded border border-line bg-canvas px-2 text-sm outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           value={active?.id ?? ''}
           disabled={switching || !active}
           onChange={(event) => void switchOrg(event.target.value)}
@@ -93,6 +124,15 @@ export function AppShell({
             </Link>
           ) : null}
         </nav>
+        {inProject && current ? (
+          <div
+            className="hidden min-w-0 items-center gap-2 border-l border-line pl-3 sm:flex"
+            data-testid="project-context"
+          >
+            <span className="font-mono text-xs tracking-wide">{project?.code ?? current.code}</span>
+            <span className="truncate text-sm">{project?.name ?? 'Projeto'}</span>
+          </div>
+        ) : null}
         <div className="ml-auto flex items-center gap-2">
           <span className="hidden text-xs text-muted sm:inline">{profile.user.email}</span>
           <ThemeToggle />
@@ -106,8 +146,26 @@ export function AppShell({
           </button>
         </div>
       </header>
-      <main className="px-6 pb-16 pt-16">
-        {switching ? <p className="text-sm text-muted">Trocando de organização…</p> : children}
+      {inProject && current ? (
+        <nav className="fixed inset-x-0 top-12 z-20 flex h-10 items-end gap-1 border-b border-line bg-panel px-4">
+          <Link
+            data-testid="nav-cases"
+            href={casesHref}
+            className={`border-b-2 px-3 py-2 text-sm ${pathname.startsWith(casesHref) ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink'}`}
+          >
+            Casos & Suítes
+          </Link>
+          <Link
+            data-testid="nav-settings"
+            href={settingsHref}
+            className={`border-b-2 px-3 py-2 text-sm ${pathname.startsWith(settingsHref) ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink'}`}
+          >
+            Configurações
+          </Link>
+        </nav>
+      ) : null}
+      <main className={inProject ? 'flex h-screen flex-col pt-[5.5rem]' : 'px-6 pb-16 pt-16'}>
+        {switching ? <p className="px-6 text-sm text-muted">Trocando de organização…</p> : children}
       </main>
     </div>
   );

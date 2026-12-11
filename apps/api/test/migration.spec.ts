@@ -38,3 +38,51 @@ describe('init migration', () => {
     expect(sql).not.toContain('temporary_password');
   });
 });
+
+describe('project catalog migration', () => {
+  const sql = readFileSync(
+    join(
+      __dirname,
+      '..',
+      'prisma',
+      'migrations',
+      '20261211213000_project_archive_sprint_external_id',
+      'migration.sql',
+    ),
+    'utf8',
+  );
+
+  it('adds archive and external id without dropping fail-closed policies', () => {
+    expect(sql).toContain('ADD COLUMN "archived_at"');
+    expect(sql).toContain('ADD COLUMN "external_id"');
+    expect(sql).toContain('DROP NOT NULL');
+    expect(sql).toContain('GRANT SELECT, INSERT, UPDATE, DELETE');
+    expect(sql).toContain('TO db_app');
+    expect(sql).not.toContain('DISABLE ROW LEVEL SECURITY');
+    expect(sql).not.toContain('DROP CONSTRAINT "suites_tenant_parent_fkey"');
+  });
+});
+
+describe('catalog integrity migration', () => {
+  const sql = readFileSync(
+    join(
+      __dirname,
+      '..',
+      'prisma',
+      'migrations',
+      '20261211220000_catalog_integrity',
+      'migration.sql',
+    ),
+    'utf8',
+  );
+
+  it('adds one default environment per project and leaves the run foreign keys alone', () => {
+    expect(sql).toContain('environments_one_default_per_project_idx');
+    expect(sql).toContain('WHERE "is_default" = true');
+    expect(sql).toContain('test_runs_tenant_project_environment_fkey');
+    expect(sql).toContain('test_runs_tenant_project_sprint_fkey');
+    expect(sql).not.toContain('DROP CONSTRAINT');
+    expect(sql).not.toContain('ADD CONSTRAINT');
+    expect(sql).not.toContain('DISABLE ROW LEVEL SECURITY');
+  });
+});

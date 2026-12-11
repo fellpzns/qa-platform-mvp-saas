@@ -30,8 +30,14 @@ export const ciIngestionStatusSchema = z.enum(CI_INGESTION_STATUSES);
 export const externalEntityTypeSchema = z.enum(EXTERNAL_ENTITY_TYPES);
 export const externalProviderSchema = z.enum(EXTERNAL_PROVIDERS);
 
+export const projectCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9]{2,10}$/, 'O código deve ter de 2 a 10 caracteres alfanuméricos');
+
 export const createProjectSchema = z.object({
-  code: z.string().trim().min(1).max(32),
+  code: projectCodeSchema,
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(5000).optional(),
 });

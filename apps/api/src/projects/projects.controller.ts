@@ -1,13 +1,30 @@
-import { Body, Controller, Get, Param, Patch, Req, UseGuards } from '@nestjs/common';
-import { ApiBody, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBody, ApiCookieAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { createProjectSchema, type CreateProjectInput } from '@qa/shared';
 import type { Request } from 'express';
-import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { RequireProjectRole, RequireTenantRole } from '../auth/decorators';
 import { ProjectMembershipGuard } from '../auth/guards/project-membership.guard';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard';
 import { TenantMembershipGuard } from '../auth/guards/tenant-membership.guard';
+import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ProjectsService } from './projects.service';
-import { updateProjectSchema, type UpdateProjectInput } from './schemas';
+import {
+  listProjectsQuerySchema,
+  updateProjectSchema,
+  type ListProjectsQuery,
+  type UpdateProjectInput,
+} from './schemas';
 
 @ApiTags('projects')
 @ApiCookieAuth('session')
@@ -18,9 +35,43 @@ export class ProjectsController {
 
   @Get()
   @RequireTenantRole('MEMBER')
-  @ApiOperation({ summary: 'Lista os projetos visíveis na organização ativa' })
-  list(@Req() req: Request) {
-    return this.projects.list(req.activeTenantId!, req.user!.id).then((projects) => ({ projects }));
+  @ApiOperation({ summary: 'Lista projetos ativos visíveis para o papel do usuário' })
+  @ApiQuery({ name: 'includeArchived', required: false, enum: ['true', 'false'] })
+  list(
+    @Req() req: Request,
+    @Query(new ZodValidationPipe(listProjectsQuerySchema)) query: ListProjectsQuery,
+  ) {
+    return this.projects
+      .list(req.activeTenantId!, req.user!.id, query.includeArchived === 'true')
+      .then((projects) => ({ projects }));
+  }
+
+  @Post()
+  @RequireTenantRole('ADMIN')
+  @ApiOperation({ summary: 'Cria um projeto (Owner ou Admin)' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['code', 'name'],
+      properties: {
+        code: { type: 'string', example: 'FSBC', minLength: 2, maxLength: 10 },
+        name: { type: 'string' },
+        description: { type: 'string' },
+      },
+    },
+  })
+  create(
+    @Req() req: Request,
+    @Body(new ZodValidationPipe(createProjectSchema)) body: CreateProjectInput,
+  ) {
+    return this.projects.create(req.activeTenantId!, req.user!.id, body);
+  }
+
+  @Get('code/:code')
+  @RequireTenantRole('MEMBER')
+  @ApiOperation({ summary: 'Busca um projeto pelo código, respeitando o vínculo' })
+  getByCode(@Req() req: Request, @Param('code') code: string) {
+    return this.projects.getByCode(req.activeTenantId!, req.user!.id, code);
   }
 
   @Get(':projectId')
@@ -40,7 +91,7 @@ export class ProjectsController {
       type: 'object',
       properties: {
         name: { type: 'string' },
-        description: { type: 'string' },
+        description: { type: 'string', nullable: true },
       },
     },
   })
@@ -49,6 +100,24 @@ export class ProjectsController {
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(updateProjectSchema)) body: UpdateProjectInput,
   ) {
-    return this.projects.update(req.activeTenantId!, projectId, body);
+    return this.projects.update(req.activeTenantId!, req.user!.id, projectId, body);
+  }
+
+  @Post(':projectId/archive')
+  @HttpCode(200)
+  @RequireTenantRole('MEMBER')
+  @RequireProjectRole('VIEWER')
+  @ApiOperation({ summary: 'Arquiva logicamente um projeto (Owner ou Admin)' })
+  archive(@Req() req: Request, @Param('projectId') projectId: string) {
+    return this.projects.archive(req.activeTenantId!, req.user!.id, projectId, req.tenantRole!);
+  }
+
+  @Post(':projectId/unarchive')
+  @HttpCode(200)
+  @RequireTenantRole('MEMBER')
+  @RequireProjectRole('VIEWER')
+  @ApiOperation({ summary: 'Restaura um projeto arquivado (Owner ou Admin)' })
+  unarchive(@Req() req: Request, @Param('projectId') projectId: string) {
+    return this.projects.unarchive(req.activeTenantId!, req.user!.id, projectId, req.tenantRole!);
   }
 }

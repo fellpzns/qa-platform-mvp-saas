@@ -28,6 +28,7 @@ export {
   ciIngestionJobSchema,
   ciIngestionStatusSchema,
   createProjectSchema,
+  projectCodeSchema,
   evidenceRedactionJobSchema,
   externalEntityTypeSchema,
   externalProviderSchema,

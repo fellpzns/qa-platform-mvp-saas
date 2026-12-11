@@ -284,13 +284,14 @@ model ApiToken {
 }
 
 model Project {
-  id          String   @id @default(uuid()) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
   code        String
   name        String
-  description String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  description String?   @db.Text
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships        ProjectMembership[]
@@ -331,7 +332,7 @@ model Environment {
   projectId String  @map("project_id") @db.Uuid
   slug      String
   name      String
-  baseUrl   String  @map("base_url")
+  baseUrl   String? @map("base_url")
   isDefault Boolean @default(false) @map("is_default")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -350,8 +351,9 @@ model Sprint {
   name      String
   goal      String?      @db.Text
   startDate DateTime     @map("start_date") @db.Date
-  endDate   DateTime     @map("end_date") @db.Date
-  status    SprintStatus @default(PLANNED)
+  endDate    DateTime     @map("end_date") @db.Date
+  status     SprintStatus @default(PLANNED)
+  externalId String?      @map("external_id")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)

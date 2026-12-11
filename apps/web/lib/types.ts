@@ -20,8 +20,40 @@ export type ProjectItem = {
   id: string;
   code: string;
   name: string;
-  description: string;
+  description: string | null;
   role: OrgRole | ProjectRole;
+  testCaseCount: number;
+  activeRunCount: number;
+  archivedAt: string | null;
+};
+
+export type EnvironmentItem = {
+  id: string;
+  name: string;
+  slug: string;
+  baseUrl: string | null;
+  isDefault: boolean;
+};
+
+export type SprintStatus = 'PLANNED' | 'ACTIVE' | 'CLOSED';
+
+export type SprintItem = {
+  id: string;
+  name: string;
+  goal: string | null;
+  startDate: string;
+  endDate: string;
+  status: SprintStatus;
+  externalId: string | null;
+};
+
+export type SuiteItem = {
+  id: string;
+  parentId: string | null;
+  name: string;
+  description: string | null;
+  position: number;
+  testCaseCount: number;
 };
 
 export type MemberProject = {
