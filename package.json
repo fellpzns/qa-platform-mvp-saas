@@ -1,0 +1,28 @@
+{
+  "name": "qa-platform-mvp-saas",
+  "private": true,
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "build": "pnpm -r --if-present build",
+    "test:unit": "pnpm --filter api test:unit",
+    "test:integration": "pnpm --filter api test:integration",
+    "test:e2e": "pnpm --filter web test:e2e",
+    "db:up": "docker compose up -d --wait",
+    "db:migrate": "pnpm --filter api prisma:migrate && pnpm --filter api prisma:migrate:test",
+    "db:seed": "pnpm --filter api prisma:seed"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "argon2",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}
